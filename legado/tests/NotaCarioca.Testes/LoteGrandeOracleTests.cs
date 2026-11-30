@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NotaCarioca.Servicos;
@@ -31,12 +32,76 @@ namespace NotaCarioca.Testes
                 Assert.IsTrue(alocado < 96L * 1024 * 1024, "O processamento alocou " + alocado + " bytes.");
             }
         }
+        [TestMethod]
+        public void LoteDeCinquentaMilRpsConcluiComRetornoCompleto()
+        {
+            using (var dados = new CenarioLoteOracle())
+            {
+                const int quantidade = 50000;
+                string protocolo = dados.InserirLote(CenarioLoteOracle.RpsXml(1, "A1") + Itens(quantidade - 1, 2), quantidade);
+                long antes = GC.GetTotalAllocatedBytes(true);
+                var cronometro = Stopwatch.StartNew();
+                new ProcessadorLoteRps().ProcessarPendentes();
+                Console.WriteLine("RPS={0}; alocação gerenciada={1:N0} bytes; tempo={2}",
+                    quantidade, GC.GetTotalAllocatedBytes(true) - antes, cronometro.Elapsed);
+
+                Assert.AreEqual(3, dados.Situacao(protocolo));
+                Assert.AreEqual(1, dados.ContarNotas());
+                string erros = dados.Erros(protocolo);
+                Assert.AreEqual(quantidade - 1, System.Xml.Linq.XDocument.Parse(erros).Root.Elements().Count());
+                StringAssert.Contains(erros, "<Numero>50000</Numero>");
+            }
+        }
+        [TestMethod]
+        public void RetomaLoteInterrompidoSemDuplicarRpsJaEfetivado()
+        {
+            using (var dados = new CenarioLoteOracle())
+            {
+                string protocolo = dados.InserirLote(CenarioLoteOracle.RpsXml(1, "A1") +
+                    CenarioLoteOracle.RpsXml(2, "A1") + CenarioLoteOracle.RpsXml(1, "A1"), 3);
+                using (var conn = NotaCarioca.Dados.OracleHelper.AbrirConexao())
+                using (var tx = conn.BeginTransaction())
+                {
+                    long rps = new NotaCarioca.Dados.RpsRepositorio().Inserir(conn, tx, dados.Id, 1, "A1", 1,
+                        DateTime.Today, protocolo, CenarioLoteOracle.Cpf, "Tomador");
+                    using (var cmd = conn.CreateCommand())
+                    {
+                        cmd.Transaction = tx;
+                        cmd.CommandText = "UPDATE RPS SET ORDEM_LOTE = 0 WHERE ID = :id";
+                        cmd.Parameters.Add("id", rps);
+                        cmd.ExecuteNonQuery();
+                        cmd.CommandText = "INSERT INTO LOTES_RPS_EXECUCAO (PROTOCOLO) VALUES (:p)";
+                        cmd.Parameters.Clear();
+                        cmd.Parameters.Add("p", protocolo);
+                        cmd.ExecuteNonQuery();
+                        cmd.CommandText = "UPDATE LOTES_RPS SET SITUACAO = 2 WHERE PROTOCOLO = :p";
+                        cmd.ExecuteNonQuery();
+                    }
+
+                    long id;
+                    long numero;
+                    string codigo;
+                    DateTime competencia = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+                    new NotaCarioca.Dados.NfseRepositorio().GerarNfse(conn, tx, rps, dados.Id, competencia, "01.01",
+                        "Teste", 100m, 0m, 0.02m, 2m, false, CenarioLoteOracle.Cpf, "Tomador",
+                        out id, out numero, out codigo);
+                    tx.Commit();
+                }
+
+                new ProcessadorLoteRps().ProcessarPendentes();
+                Assert.AreEqual(3, dados.Situacao(protocolo));
+                Assert.AreEqual(2, dados.ContarNotas());
+                var erros = System.Xml.Linq.XDocument.Parse(dados.Erros(protocolo));
+                Assert.AreEqual(1, erros.Root.Elements().Count());
+                Assert.AreEqual("E060", erros.Descendants("Codigo").Single().Value);
+            }
+        }
 #endif
 
-        private static string Itens(int quantidade)
+        private static string Itens(int quantidade, int primeiro = 1)
         {
             var itens = new StringBuilder();
-            for (int numero = 1; numero <= quantidade; numero++)
+            for (int numero = primeiro; numero < primeiro + quantidade; numero++)
                 itens.Append(CenarioLoteOracle.RpsXml(numero, "A1", "ZZ.ZZ"));
             return itens.ToString();
         }
