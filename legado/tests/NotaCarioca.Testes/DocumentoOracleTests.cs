@@ -12,7 +12,8 @@ namespace NotaCarioca.Testes
     [TestCategory("Oracle")]
     public class DocumentoOracleTests
     {
-        private const string CnpjAlfa = "12ABC34501DE35";
+        private const string CnpjPrestador = "12ABC34501DE35";
+        private const string CnpjTomador = "AHS62MGW000114";
         private const string CnpjNumerico = "04252011000110";
         private long _prestador;
         private string _im;
@@ -24,7 +25,7 @@ namespace NotaCarioca.Testes
             _im = _prestador.ToString("D8", CultureInfo.InvariantCulture);
             OracleHelper.ExecuteNonQuery(
                 "INSERT INTO CONTRIBUINTES (ID, INSCRICAO_MUNICIPAL, DOCUMENTO, RAZAO_SOCIAL) VALUES (:id, :im, :doc, 'Teste CNPJ')",
-                OracleHelper.P("id", _prestador), OracleHelper.P("im", _im), OracleHelper.P("doc", CnpjAlfa));
+                OracleHelper.P("id", _prestador), OracleHelper.P("im", _im), OracleHelper.P("doc", CnpjPrestador));
         }
 
         [TestCleanup]
@@ -40,12 +41,103 @@ namespace NotaCarioca.Testes
         [TestMethod]
         public void CnpjAlfanumerico_PercorreRecepcaoEmissaoConsultasECancelamento()
         {
-            DateTime agora = Convert.ToDateTime(OracleHelper.ExecuteScalar("SELECT SYSDATE FROM DUAL"));
-            string data = agora.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            DateTime agora = HoraDoBanco();
+            string prestador = XmlPrestador();
+            const string tomador = "<CpfCnpj><Cnpj>ah.s62.mgw/0001-14</Cnpj></CpfCnpj>";
+            string protocolo = RecepcionarEProcessar(agora, tomador);
+
+            var consulta = new ConsultaNfseServico();
+            string resultado = consulta.ConsultarLoteRps("<ConsultarLoteRpsEnvio>" + prestador +
+                "<Protocolo>" + protocolo + "</Protocolo></ConsultarLoteRpsEnvio>");
+            StringAssert.Contains(resultado, "<IdentificacaoPrestador><Cnpj>" + CnpjPrestador + "</Cnpj>");
+            StringAssert.Contains(resultado, "<CpfCnpj><Cnpj>" + CnpjTomador + "</Cnpj></CpfCnpj>");
+
+            DataTable rps = OracleHelper.ExecuteDataTable(
+                "SELECT TOMADOR_CNPJ_TEXTO, TOMADOR_CNPJ FROM RPS WHERE PRESTADOR_ID = :id",
+                OracleHelper.P("id", _prestador));
+            Assert.AreEqual(CnpjTomador, Convert.ToString(rps.Rows[0]["TOMADOR_CNPJ_TEXTO"]));
+            Assert.AreEqual(DBNull.Value, rps.Rows[0]["TOMADOR_CNPJ"]);
+
+            string periodo = XmlPeriodo(agora.Date);
+            StringAssert.Contains(consulta.ConsultarNfse("<ConsultarNfseEnvio>" + prestador + "<Tomador>" + tomador + "</Tomador>" +
+                periodo + "</ConsultarNfseEnvio>"), "<CpfCnpj><Cnpj>" + CnpjTomador + "</Cnpj></CpfCnpj>");
+            StringAssert.Contains(consulta.ConsultarNfseServicoTomado("<ConsultarNfseServicoTomadoEnvio><Consulente>" +
+                tomador + "</Consulente>" + periodo + "</ConsultarNfseServicoTomadoEnvio>"), "<CpfCnpj><Cnpj>" + CnpjTomador + "</Cnpj></CpfCnpj>");
+
+            string cancelamento = new CancelamentoNfseServico().Cancelar("<CancelarNfseEnvio><Pedido><InfPedidoCancelamento><IdentificacaoNfse>" +
+                "<Numero>1</Numero><Cnpj>" + CnpjPrestador + "</Cnpj><InscricaoMunicipal>" + _im + "</InscricaoMunicipal>" +
+                "</IdentificacaoNfse></InfPedidoCancelamento></Pedido></CancelarNfseEnvio>");
+            StringAssert.Contains(cancelamento, "<Confirmacao>");
+
+            DataRow nota = new NfseRepositorio().ObterPorNumero(_prestador, 1).Rows[0];
+            Assert.AreEqual("C", Convert.ToString(nota["SITUACAO"]));
+            Assert.AreEqual(CnpjPrestador, Convert.ToString(nota["PRESTADOR_DOC"]));
+            Assert.AreEqual(CnpjTomador, Convert.ToString(nota["TOMADOR_DOCUMENTO"]));
+        }
+
+        [DataTestMethod]
+        [DataRow("Cpf", "529 982 247-25", "52998224725", "52998224725")]
+        [DataRow("Cnpj", "04 252 011/0001-10", "04252011000110", "4252011000110")]
+        public void DocumentoNumericoComEspacosMantemEmissaoConsultaEXmlLegado(string tag, string documento,
+            string canonico, string documentoNoXml)
+        {
+            DateTime agora = HoraDoBanco();
+            string tomador = "<CpfCnpj><" + tag + ">" + documento + "</" + tag + "></CpfCnpj>";
+            string protocolo = RecepcionarEProcessar(agora, tomador);
+            Assert.AreEqual(4, Convert.ToInt32(new LoteRepositorio().Obter(protocolo).Rows[0]["SITUACAO"]));
+
+            DataRow nota = new NfseRepositorio().ObterPorNumero(_prestador, 1).Rows[0];
+            Assert.AreEqual(canonico, Convert.ToString(nota["TOMADOR_DOCUMENTO"]));
+            string xml = new ConsultaNfseServico().ConsultarNfseServicoTomado(
+                "<ConsultarNfseServicoTomadoEnvio><Consulente>" + tomador + "</Consulente>" +
+                XmlPeriodo(agora.Date) + "</ConsultarNfseServicoTomadoEnvio>");
+            StringAssert.Contains(xml, "<" + tag + ">" + documentoNoXml + "</" + tag + ">");
+        }
+
+        [DataTestMethod]
+        [DataRow("Cpf", CnpjTomador)]
+        [DataRow("Cpf", CnpjNumerico)]
+        [DataRow("Cnpj", "52998224725")]
+        public void TagTrocadaRejeitaDocumentoNoLoteENasConsultas(string tag, string documento)
+        {
+            DateTime agora = HoraDoBanco();
+            string tomador = "<CpfCnpj><" + tag + ">" + documento + "</" + tag + "></CpfCnpj>";
+            string protocolo = RecepcionarEProcessar(agora, tomador);
+            DataRow lote = new LoteRepositorio().Obter(protocolo).Rows[0];
+            Assert.AreEqual(3, Convert.ToInt32(lote["SITUACAO"]), "O RPS deve ser rejeitado.");
+            StringAssert.Contains(Convert.ToString(lote["ERROS"]), "<Codigo>E020</Codigo>");
+            Assert.AreEqual(0, new NfseRepositorio().ObterPorNumero(_prestador, 1).Rows.Count);
+
+            var consulta = new ConsultaNfseServico();
+            string periodo = XmlPeriodo(agora.Date);
+            StringAssert.Contains(consulta.ConsultarNfse("<ConsultarNfseEnvio>" + XmlPrestador() +
+                "<Tomador>" + tomador + "</Tomador>" + periodo + "</ConsultarNfseEnvio>"), "<Codigo>E020</Codigo>");
+            StringAssert.Contains(consulta.ConsultarNfseServicoTomado("<ConsultarNfseServicoTomadoEnvio><Consulente>" +
+                tomador + "</Consulente>" + periodo + "</ConsultarNfseServicoTomadoEnvio>"), "<Codigo>E020</Codigo>");
+        }
+
+        private static DateTime HoraDoBanco()
+        {
+            return Convert.ToDateTime(OracleHelper.ExecuteScalar("SELECT SYSDATE FROM DUAL"));
+        }
+
+        private string XmlPrestador()
+        {
+            return "<Prestador><Cnpj>" + CnpjPrestador + "</Cnpj><InscricaoMunicipal>" + _im +
+                "</InscricaoMunicipal></Prestador>";
+        }
+
+        private static string XmlPeriodo(DateTime dia)
+        {
+            return "<PeriodoEmissao><DataInicial>" + dia.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) +
+                "</DataInicial><DataFinal>" + dia.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) +
+                "</DataFinal></PeriodoEmissao>";
+        }
+
+        private string RecepcionarEProcessar(DateTime agora, string tomador)
+        {
             string emissao = agora.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
-            string prestador = "<Prestador><Cnpj>" + CnpjAlfa + "</Cnpj><InscricaoMunicipal>" + _im + "</InscricaoMunicipal></Prestador>";
-            string tomador = "<CpfCnpj><Cnpj>12.abc.345/01de-35</Cnpj></CpfCnpj>";
-            string lote = "<EnviarLoteRpsEnvio><LoteRps><NumeroLote>1</NumeroLote>" + prestador +
+            string lote = "<EnviarLoteRpsEnvio><LoteRps><NumeroLote>1</NumeroLote>" + XmlPrestador() +
                 "<QuantidadeRps>1</QuantidadeRps><ListaRps><Rps><InfRps>" +
                 "<IdentificacaoRps><Numero>1</Numero><Serie>A1</Serie><Tipo>1</Tipo></IdentificacaoRps>" +
                 "<DataEmissao>" + emissao + "</DataEmissao>" +
@@ -59,28 +151,7 @@ namespace NotaCarioca.Testes
             XmlNode protocolo = xml.SelectSingleNode("/EnviarLoteRpsResposta/Protocolo");
             Assert.IsNotNull(protocolo);
             new ProcessadorLoteRps().ProcessarPendentes();
-
-            var consulta = new ConsultaNfseServico();
-            string resultado = consulta.ConsultarLoteRps("<ConsultarLoteRpsEnvio>" + prestador +
-                "<Protocolo>" + protocolo.InnerText + "</Protocolo></ConsultarLoteRpsEnvio>");
-            StringAssert.Contains(resultado, "<IdentificacaoPrestador><Cnpj>" + CnpjAlfa + "</Cnpj>");
-            StringAssert.Contains(resultado, "<CpfCnpj><Cnpj>" + CnpjAlfa + "</Cnpj></CpfCnpj>");
-
-            const string sqlRps = "SELECT TOMADOR_CNPJ_TEXTO FROM RPS WHERE PRESTADOR_ID = :id";
-            Assert.AreEqual(CnpjAlfa, Convert.ToString(OracleHelper.ExecuteScalar(sqlRps, OracleHelper.P("id", _prestador))));
-
-            string fim = agora.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            string periodo = "<PeriodoEmissao><DataInicial>" + data + "</DataInicial><DataFinal>" + fim + "</DataFinal></PeriodoEmissao>";
-            StringAssert.Contains(consulta.ConsultarNfse("<ConsultarNfseEnvio>" + prestador + "<Tomador>" + tomador + "</Tomador>" +
-                periodo + "</ConsultarNfseEnvio>"), "<CpfCnpj><Cnpj>" + CnpjAlfa + "</Cnpj></CpfCnpj>");
-            StringAssert.Contains(consulta.ConsultarNfseServicoTomado("<ConsultarNfseServicoTomadoEnvio><Consulente>" +
-                tomador + "</Consulente>" + periodo + "</ConsultarNfseServicoTomadoEnvio>"), "<CpfCnpj><Cnpj>" + CnpjAlfa + "</Cnpj></CpfCnpj>");
-
-            string cancelamento = new CancelamentoNfseServico().Cancelar("<CancelarNfseEnvio><Pedido><InfPedidoCancelamento><IdentificacaoNfse>" +
-                "<Numero>1</Numero><Cnpj>" + CnpjAlfa + "</Cnpj><InscricaoMunicipal>" + _im + "</InscricaoMunicipal>" +
-                "</IdentificacaoNfse></InfPedidoCancelamento></Pedido></CancelarNfseEnvio>");
-            StringAssert.Contains(cancelamento, "<Confirmacao>");
-            StringAssert.Contains(cancelamento, "<Cnpj>" + CnpjAlfa + "</Cnpj>");
+            return protocolo.InnerText;
         }
 
         [TestMethod]

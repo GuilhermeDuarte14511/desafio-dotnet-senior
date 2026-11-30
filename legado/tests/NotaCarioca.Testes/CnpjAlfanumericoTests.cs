@@ -12,6 +12,8 @@ namespace NotaCarioca.Testes
         [DataRow("12.ABC.345/01DE-35")]
         [DataRow("12.abc.345/01de-35")]
         [DataRow("04.252.011/0001-10")]
+        [DataRow("AH.S62.MGW/0001-14")]
+        [DataRow("00.000.000/E08G-12")]
         public void AceitaCnpjComDigitosOficiais(string documento)
         {
             Assert.IsTrue(ValidadorDocumento.ValidarCnpj(documento));
@@ -20,6 +22,8 @@ namespace NotaCarioca.Testes
 
         [DataTestMethod]
         [DataRow("12.ABC.345/01DE-36")]
+        [DataRow("AH.S62.MGW/0001-15")]
+        [DataRow("00.000.000/E08G-13")]
         [DataRow("12.ABC.345/01DE-3A")]
         [DataRow("12.ÁBC.345/01DE-35")]
         [DataRow("12.ABC_345/01DE-35")]
