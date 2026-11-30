@@ -1,5 +1,8 @@
 using System;
 using System.Data;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NotaCarioca.Dados;
 using Oracle.ManagedDataAccess.Client;
@@ -123,6 +126,79 @@ namespace NotaCarioca.Testes
                 Assert.AreEqual("N", dados.SituacaoDaNota(2));
                 Assert.AreEqual("N", dados.SituacaoDaNota(3));
                 Assert.AreEqual(0.53m, dados.ValorGuia(comp));
+            }
+        }
+
+        [TestMethod]
+        public async Task Ch05_PagamentoConfirmadoAntesDoCancelamentoPreservaNotaAtiva()
+        {
+            using (var dados = new PrestadorDeTeste())
+            {
+                DateTime comp = dados.Competencia;
+                dados.InserirNota(1, comp, 0.53m);
+                var guias = new GuiaRepositorio();
+                guias.Recalcular(dados.Id, comp);
+
+                Task<string> cancelamento = null;
+                try
+                {
+                    using (OracleConnection pagamento = OracleHelper.AbrirConexao())
+                    using (OracleTransaction transacao = pagamento.BeginTransaction())
+                    {
+                        int alteradas = OracleHelper.ExecuteNonQuery(pagamento, transacao,
+                            "UPDATE GUIAS SET SITUACAO = 'P' WHERE PRESTADOR_ID = :id AND COMPETENCIA = :comp",
+                            OracleHelper.P("id", dados.Id), OracleHelper.P("comp", OracleDbType.Date, comp));
+                        Assert.AreEqual(1, alteradas);
+
+                        cancelamento = Task.Run(() => new NfseRepositorio().Cancelar(dados.Id, 1, "Pagamento concorrente"));
+                        Assert.IsTrue(EsperarBloqueioDaNota(dados.Id, cancelamento),
+                            "O cancelamento deve alcançar a nota enquanto o pagamento mantém a guia bloqueada.");
+
+                        transacao.Commit();
+                    }
+                }
+                finally
+                {
+                    // A transação do pagamento já foi liberada, inclusive quando o teste falha na espera.
+                    if (cancelamento != null)
+                        Assert.AreSame(cancelamento, await Task.WhenAny(cancelamento, Task.Delay(TimeSpan.FromSeconds(20))),
+                            "O cancelamento deve terminar após a liberação da guia.");
+                }
+
+                string erro = await cancelamento;
+                string situacao = dados.SituacaoDaNota(1);
+                Assert.AreEqual("E053", erro, "A guia foi paga antes de concluir o cancelamento. Situação da nota: " + situacao);
+                Assert.AreEqual("N", situacao);
+                DataRow guia = guias.ObterGuia(dados.Id, comp).Rows[0];
+                Assert.AreEqual("P", Convert.ToString(guia["SITUACAO"]));
+                Assert.AreEqual(0.53m, Convert.ToDecimal(guia["VALOR_ISS"]));
+            }
+        }
+
+        private static bool EsperarBloqueioDaNota(long prestadorId, Task cancelamento)
+        {
+            using (OracleConnection observador = OracleHelper.AbrirConexao())
+            {
+                Stopwatch espera = Stopwatch.StartNew();
+                while (!cancelamento.IsCompleted && espera.Elapsed < TimeSpan.FromSeconds(10))
+                {
+                    using (OracleTransaction transacao = observador.BeginTransaction())
+                    {
+                        try
+                        {
+                            OracleHelper.ExecuteScalar(observador, transacao,
+                                "SELECT ID FROM NFSE WHERE PRESTADOR_ID = :id AND NUMERO = 1 FOR UPDATE NOWAIT",
+                                OracleHelper.P("id", prestadorId));
+                        }
+                        catch (OracleException ex) when (ex.Number == 54)
+                        {
+                            return true;
+                        }
+                        transacao.Rollback();
+                    }
+                    Thread.Sleep(25);
+                }
+                return false;
             }
         }
 

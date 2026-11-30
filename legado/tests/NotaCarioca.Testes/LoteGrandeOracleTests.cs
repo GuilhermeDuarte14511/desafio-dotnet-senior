@@ -96,6 +96,42 @@ namespace NotaCarioca.Testes
                 Assert.AreEqual("E060", erros.Descendants("Codigo").Single().Value);
             }
         }
+        [TestMethod]
+        public void RecepcaoContaOsRpsSemMontarUmaArvoreParaOLoteTodo()
+        {
+            using (var dados = new CenarioLoteOracle())
+            {
+                const int quantidade = 5000;
+                string xml = XmlRecepcao(dados.Inscricao, Itens(quantidade), "50000");
+                long antes = GC.GetAllocatedBytesForCurrentThread();
+                string resposta = new RecepcaoLoteServico().Recepcionar(xml);
+                long alocado = GC.GetAllocatedBytesForCurrentThread() - antes;
+
+                string protocolo = System.Xml.Linq.XElement.Parse(resposta).Element("Protocolo").Value;
+                var lote = new NotaCarioca.Dados.LoteRepositorio().Obter(protocolo);
+                Assert.AreEqual(quantidade, Convert.ToInt32(lote.Rows[0]["QTD_RPS"]));
+                Assert.IsTrue(alocado < 10L * 1024 * 1024, "A recepção alocou " + alocado + " bytes.");
+            }
+        }
+
+        [TestMethod]
+        public void RecepcaoRejeitaXmlInvalidoDepoisDoUltimoRps()
+        {
+            using (var dados = new CenarioLoteOracle())
+            {
+                string xml = XmlRecepcao(dados.Inscricao, Itens(1), "1") + "<fora />";
+                string resposta = new RecepcaoLoteServico().Recepcionar(xml);
+                StringAssert.Contains(resposta, "<Codigo>E001</Codigo>");
+            }
+        }
+
+        private static string XmlRecepcao(string inscricao, string itens, string quantidadeInformada)
+        {
+            return "<EnviarLoteRpsEnvio><LoteRps><NumeroLote>1</NumeroLote><Prestador><InscricaoMunicipal>" +
+                   inscricao + "</InscricaoMunicipal></Prestador><QuantidadeRps>" + quantidadeInformada +
+                   "</QuantidadeRps><ListaRps>" + itens + "</ListaRps></LoteRps></EnviarLoteRpsEnvio>";
+        }
+
 #endif
 
         private static string Itens(int quantidade, int primeiro = 1)
