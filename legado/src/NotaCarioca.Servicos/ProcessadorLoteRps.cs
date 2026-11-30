@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
-using System.Threading;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using NotaCarioca.Dados;
 using NotaCarioca.Dominio;
@@ -13,20 +13,22 @@ namespace NotaCarioca.Servicos
 {
     public class ProcessadorLoteRps
     {
+        private const int MaxLotesSimultaneos = 4;
+
         private int _executando;
 
-        private LoteRepositorio _lotes = new LoteRepositorio();
-        private RpsRepositorio _rps = new RpsRepositorio();
-        private NfseRepositorio _nfse = new NfseRepositorio();
-        private GuiaRepositorio _guias = new GuiaRepositorio();
-        private ContribuinteRepositorio _contribuintes = new ContribuinteRepositorio();
+        private readonly LoteRepositorio _lotes = new LoteRepositorio();
+        private readonly RpsRepositorio _rps = new RpsRepositorio();
+        private readonly NfseRepositorio _nfse = new NfseRepositorio();
+        private readonly GuiaRepositorio _guias = new GuiaRepositorio();
+        private readonly ContribuinteRepositorio _contribuintes = new ContribuinteRepositorio();
 
         public void ProcessarPendentes()
         {
             if (Interlocked.Exchange(ref _executando, 1) != 0) return;
             try
             {
-                Parallel.ForEach(_lotes.ObterPendentes(), new ParallelOptions { MaxDegreeOfParallelism = 4 }, protocolo =>
+                Parallel.ForEach(_lotes.ObterPendentes(), new ParallelOptions { MaxDegreeOfParallelism = MaxLotesSimultaneos }, protocolo =>
                 {
                     try
                     {
@@ -71,7 +73,8 @@ namespace NotaCarioca.Servicos
                     }
                     else
                     {
-                        if (qtdErros++ == 0) erros.Append("<ListaMensagemRetorno>");
+                        if (qtdErros == 0) erros.Append("<ListaMensagemRetorno>");
+                        qtdErros++;
                         erros.Append(XmlNfseBuilder.MensagemRps(res));
                     }
                 }
@@ -85,13 +88,15 @@ namespace NotaCarioca.Servicos
             Console.WriteLine("lote {0} concluido em {1:0.0}s: {2} resultados, {3} com erro",
                 protocolo, (DateTime.Now - inicio).TotalSeconds, quantidade, qtdErros);
         }
+
         private ResultadoRps ProcessarRps(OracleConnection conn, RpsLote rps, long prestadorId, string regime, string protocolo, Dictionary<string, decimal> itens)
         {
             ResultadoRps res = NovoResultado(rps);
 
             if (!ValidadorDocumento.ValidarCpfOuCnpj(rps.TomadorDocumento))
                 return Erro(res, CodigosRetorno.E020);
-            if (rps.ItemListaServico == null || !itens.ContainsKey(rps.ItemListaServico))
+            decimal aliquotaItem;
+            if (rps.ItemListaServico == null || !itens.TryGetValue(rps.ItemListaServico, out aliquotaItem))
                 return Erro(res, CodigosRetorno.E061);
             if (rps.ValorServicos <= 0 || rps.ValorDeducoes < 0 || rps.ValorDeducoes > rps.ValorServicos)
                 return Erro(res, CodigosRetorno.E062);
@@ -100,40 +105,36 @@ namespace NotaCarioca.Servicos
             {
                 using (OracleTransaction tx = conn.BeginTransaction())
                 {
-                    if (!_rps.Existe(conn, tx, prestadorId, rps.Serie, rps.Numero))
+                    if (_rps.ExisteComPrestadorBloqueado(conn, tx, prestadorId, rps.Serie, rps.Numero))
                     {
-                        long rpsId = _rps.Inserir(conn, tx, prestadorId, rps.Numero, rps.Serie, rps.Tipo, rps.DataEmissao,
-                                                  protocolo, rps.TomadorDocumento, rps.TomadorRazaoSocial, rps.Indice);
-
-                        decimal aliquota = CalculoIss.AliquotaEfetiva(itens[rps.ItemListaServico], regime);
-                        decimal baseCalculo = CalculoIss.CalcularBase(rps.ValorServicos, rps.ValorDeducoes);
-                        decimal valorIss = CalculoIss.CalcularValorIss(baseCalculo, aliquota, regime);
-
-                        long nfseId;
-                        long numero;
-                        string codigo;
-                        _nfse.GerarNfse(conn, tx, rpsId, prestadorId, Competencia.PrimeiroDia(rps.DataEmissao),
-                                        rps.ItemListaServico, rps.Discriminacao, rps.ValorServicos, rps.ValorDeducoes,
-                                        aliquota, valorIss, rps.IssRetido, rps.TomadorDocumento, rps.TomadorRazaoSocial,
-                                        out nfseId, out numero, out codigo);
-                        tx.Commit();
-
-                        res.Sucesso = true;
-                        res.NfseNumero = numero;
-                    }
-                    else
-                    {
+                        // Um item do próprio lote pode já ter sido gravado antes de uma interrupção.
                         long? numeroEmitido = _rps.ObterNumeroEmitido(conn, tx, prestadorId,
                             rps.Serie, rps.Numero, protocolo, rps.Indice);
-                        if (numeroEmitido.HasValue)
-                        {
-                            res.Sucesso = true;
-                            res.NfseNumero = numeroEmitido.Value;
-                            return res;
-                        }
                         tx.Rollback();
-                        return Erro(res, CodigosRetorno.E060);
+                        if (!numeroEmitido.HasValue)
+                            return Erro(res, CodigosRetorno.E060);
+
+                        res.Sucesso = true;
+                        res.NfseNumero = numeroEmitido.Value;
+                        return res;
                     }
+
+                    long rpsId = _rps.Inserir(conn, tx, prestadorId, rps.Numero, rps.Serie, rps.Tipo, rps.DataEmissao,
+                        protocolo, rps.TomadorDocumento, rps.TomadorRazaoSocial, rps.Indice);
+
+                    decimal aliquota = CalculoIss.AliquotaEfetiva(aliquotaItem, regime);
+                    decimal baseCalculo = CalculoIss.CalcularBase(rps.ValorServicos, rps.ValorDeducoes);
+                    decimal valorIss = CalculoIss.CalcularValorIss(baseCalculo, aliquota, regime);
+
+                    long numero;
+                    _nfse.GerarNfse(conn, tx, rpsId, prestadorId, Competencia.PrimeiroDia(rps.DataEmissao),
+                        rps.ItemListaServico, rps.Discriminacao, rps.ValorServicos, rps.ValorDeducoes,
+                        aliquota, valorIss, rps.IssRetido, rps.TomadorDocumento, rps.TomadorRazaoSocial,
+                        out _, out numero, out _);
+                    tx.Commit();
+
+                    res.Sucesso = true;
+                    res.NfseNumero = numero;
                 }
             }
             catch (OracleException ex)

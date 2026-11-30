@@ -7,15 +7,16 @@ namespace NotaCarioca.Dados
 {
     public class RpsRepositorio
     {
-        public bool Existe(OracleConnection conn, OracleTransaction tx, long prestadorId, string serie, long numero)
+        public bool ExisteComPrestadorBloqueado(OracleConnection conn, OracleTransaction tx, long prestadorId, string serie, long numero)
         {
             OracleHelper.ExecuteScalar(conn, tx, "SELECT ID FROM CONTRIBUINTES WHERE ID = :prest FOR UPDATE",
                 OracleHelper.P("prest", prestadorId));
+            bool semSerie = string.IsNullOrEmpty(serie);
             string sql = "SELECT COUNT(*) FROM RPS WHERE PRESTADOR_ID = :prest AND NUMERO = :num " +
-                         (string.IsNullOrEmpty(serie) ? "AND SERIE IS NULL" : "AND SERIE = :serie");
+                         (semSerie ? "AND SERIE IS NULL" : "AND SERIE = :serie");
             OracleParameter prestador = OracleHelper.P("prest", prestadorId);
             OracleParameter numeroRps = OracleHelper.P("num", numero);
-            object encontrado = string.IsNullOrEmpty(serie)
+            object encontrado = semSerie
                 ? OracleHelper.ExecuteScalar(conn, tx, sql, prestador, numeroRps)
                 : OracleHelper.ExecuteScalar(conn, tx, sql, prestador, numeroRps, OracleHelper.P("serie", serie));
             return Convert.ToInt32(encontrado) > 0;

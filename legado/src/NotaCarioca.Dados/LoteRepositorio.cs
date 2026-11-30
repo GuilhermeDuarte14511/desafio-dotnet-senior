@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.IO;
-using Oracle.ManagedDataAccess.Types;
 using Oracle.ManagedDataAccess.Client;
+using Oracle.ManagedDataAccess.Types;
 
 namespace NotaCarioca.Dados
 {
@@ -39,7 +39,10 @@ namespace NotaCarioca.Dados
         {
             List<string> lista = new List<string>();
             DataTable dt = OracleHelper.ExecuteDataTable(
-                "SELECT l.PROTOCOLO FROM LOTES_RPS l WHERE l.SITUACAO = 1 OR (l.SITUACAO = 2 AND EXISTS (SELECT 1 FROM LOTES_RPS_EXECUCAO e WHERE e.PROTOCOLO = l.PROTOCOLO)) ORDER BY l.DT_RECEBIMENTO, l.PROTOCOLO");
+                "SELECT l.PROTOCOLO FROM LOTES_RPS l " +
+                "WHERE l.SITUACAO = 1 OR (l.SITUACAO = 2 AND EXISTS (" +
+                "SELECT 1 FROM LOTES_RPS_EXECUCAO e WHERE e.PROTOCOLO = l.PROTOCOLO)) " +
+                "ORDER BY l.DT_RECEBIMENTO, l.PROTOCOLO");
             foreach (DataRow r in dt.Rows)
             {
                 lista.Add(Convert.ToString(r["PROTOCOLO"]));
