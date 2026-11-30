@@ -3,7 +3,7 @@ name: ci
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, "correcoes/**"]
   pull_request:
 
 permissions:
