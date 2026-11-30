@@ -93,7 +93,7 @@ namespace NotaCarioca.Servicos
         {
             ResultadoRps res = NovoResultado(rps);
 
-            if (!ValidadorDocumento.ValidarCpfOuCnpj(rps.TomadorDocumento))
+            if (!ValidadorDocumento.ValidarCpfOuCnpj(rps.TomadorDocumento, rps.TomadorEhCnpj))
                 return Erro(res, CodigosRetorno.E020);
             decimal aliquotaItem;
             if (rps.ItemListaServico == null || !itens.TryGetValue(rps.ItemListaServico, out aliquotaItem))

@@ -49,14 +49,6 @@ namespace NotaCarioca.Servicos
             return p;
         }
 
-        private static string LerDocumento(XmlNode no)
-        {
-            if (no == null) return null;
-            string d = LeitorLoteRps.Texto(no, "CpfCnpj/Cnpj");
-            if (string.IsNullOrEmpty(d)) d = LeitorLoteRps.Texto(no, "CpfCnpj/Cpf");
-            return d;
-        }
-
         private static string MontarPagina(string raiz, DataTable dt)
         {
             int total = dt.Rows.Count;
@@ -87,8 +79,8 @@ namespace NotaCarioca.Servicos
             if (prestador == null)
                 return XmlNfseBuilder.RespostaErro(raizResp, CodigosRetorno.E010);
 
-            string tomador = LerDocumento(raiz.SelectSingleNode("Tomador"));
-            if (!string.IsNullOrEmpty(tomador) && !ValidadorDocumento.ValidarCpfOuCnpj(tomador))
+            string tomador = LeitorLoteRps.LerCpfCnpj(raiz.SelectSingleNode("Tomador/CpfCnpj"), out bool ehCnpj);
+            if (!string.IsNullOrEmpty(tomador) && !ValidadorDocumento.ValidarCpfOuCnpj(tomador, ehCnpj))
                 return XmlNfseBuilder.RespostaErro(raizResp, CodigosRetorno.E020);
 
             DateTime ini, fim;
@@ -111,10 +103,10 @@ namespace NotaCarioca.Servicos
             if (raiz == null || raiz.Name != "ConsultarNfseServicoTomadoEnvio")
                 return XmlNfseBuilder.RespostaErro(raizResp, CodigosRetorno.E001);
 
-            string tomador = LerDocumento(raiz.SelectSingleNode("Consulente"));
+            string tomador = LeitorLoteRps.LerCpfCnpj(raiz.SelectSingleNode("Consulente/CpfCnpj"), out bool ehCnpj);
             if (string.IsNullOrEmpty(tomador))
-                tomador = LerDocumento(raiz.SelectSingleNode("Tomador"));
-            if (!ValidadorDocumento.ValidarCpfOuCnpj(tomador))
+                tomador = LeitorLoteRps.LerCpfCnpj(raiz.SelectSingleNode("Tomador/CpfCnpj"), out ehCnpj);
+            if (!ValidadorDocumento.ValidarCpfOuCnpj(tomador, ehCnpj))
                 return XmlNfseBuilder.RespostaErro(raizResp, CodigosRetorno.E020);
 
             DateTime ini, fim;

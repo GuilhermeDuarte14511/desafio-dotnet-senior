@@ -15,6 +15,7 @@ namespace NotaCarioca.Servicos.Modelos
         public string ItemListaServico;
         public string Discriminacao;
         public string TomadorDocumento;
+        public bool TomadorEhCnpj;
         public string TomadorRazaoSocial;
     }
 }

@@ -44,11 +44,20 @@ Public Class ValidadorDocumento
     Public Shared Function NormalizarCpfOuCnpj(ByVal doc As String) As String
         If doc Is Nothing Then Return ""
         Dim texto As String = doc.Trim().Replace(".", "").Replace("/", "").Replace("-", "")
+        Dim temLetra As Boolean = False
+        Dim temEspaco As Boolean = False
         For Each c As Char In texto
+            If EhDigito(c) Then Continue For
             Dim codigo As Integer = AscW(c)
-            If Not EhDigito(c) AndAlso Not (codigo >= 65 AndAlso codigo <= 90) AndAlso
-               Not (codigo >= 97 AndAlso codigo <= 122) Then Return ""
+            If (codigo >= 65 AndAlso codigo <= 90) OrElse (codigo >= 97 AndAlso codigo <= 122) Then
+                temLetra = True
+            ElseIf Char.IsWhiteSpace(c) Then
+                temEspaco = True
+            Else
+                Return ""
+            End If
         Next
+        If temEspaco Then Return If(temLetra, "", SomenteDigitos(texto))
         Return texto.ToUpperInvariant()
     End Function
 
@@ -81,6 +90,12 @@ Public Class ValidadorDocumento
         If d.Length = 11 Then Return ValidarCpf(d)
         If d.Length = 14 Then Return ValidarCnpj(d)
         Return False
+    End Function
+
+    Public Shared Function ValidarCpfOuCnpj(ByVal doc As String, ByVal ehCnpj As Boolean) As Boolean
+        If ehCnpj Then Return ValidarCnpj(doc)
+        Dim d As String = NormalizarCpfOuCnpj(doc)
+        Return d.Length = 11 AndAlso ValidarCpf(d)
     End Function
 
     Private Shared Function TodosIguais(ByVal d As String) As Boolean

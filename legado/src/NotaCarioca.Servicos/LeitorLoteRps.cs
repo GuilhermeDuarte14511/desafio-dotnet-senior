@@ -147,6 +147,15 @@ namespace NotaCarioca.Servicos
             }
         }
 
+        internal static string LerCpfCnpj(XmlNode no, out bool ehCnpj)
+        {
+            ehCnpj = false;
+            if (no == null) return null;
+            string cnpj = Texto(no, "Cnpj");
+            ehCnpj = !string.IsNullOrEmpty(cnpj);
+            return ehCnpj ? cnpj : Texto(no, "Cpf");
+        }
+
         private static RpsLote LerItem(XmlNode no, int indice)
         {
             RpsLote r = new RpsLote();
@@ -171,10 +180,7 @@ namespace NotaCarioca.Servicos
             r.ItemListaServico = Texto(no, "Servico/ItemListaServico");
             r.Discriminacao = Texto(no, "Servico/Discriminacao");
 
-            string doc2 = Texto(no, "Tomador/IdentificacaoTomador/CpfCnpj/Cnpj");
-            if (string.IsNullOrEmpty(doc2))
-                doc2 = Texto(no, "Tomador/IdentificacaoTomador/CpfCnpj/Cpf");
-            r.TomadorDocumento = doc2;
+            r.TomadorDocumento = LerCpfCnpj(no.SelectSingleNode("Tomador/IdentificacaoTomador/CpfCnpj"), out r.TomadorEhCnpj);
             r.TomadorRazaoSocial = Texto(no, "Tomador/RazaoSocial");
             return r;
         }
