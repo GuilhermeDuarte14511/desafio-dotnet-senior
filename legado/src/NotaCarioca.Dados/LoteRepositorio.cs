@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.IO;
+using Oracle.ManagedDataAccess.Types;
 using Oracle.ManagedDataAccess.Client;
 
 namespace NotaCarioca.Dados
@@ -45,12 +47,54 @@ namespace NotaCarioca.Dados
             return lista;
         }
 
-        public string ObterXml(string protocolo)
+        public bool TentarIniciar(string protocolo)
         {
-            object o = OracleHelper.ExecuteScalar("SELECT XML_LOTE FROM LOTES_RPS WHERE PROTOCOLO = :prot",
+            return OracleHelper.ExecuteNonQuery(
+                "UPDATE LOTES_RPS SET SITUACAO = 2 WHERE PROTOCOLO = :prot AND SITUACAO = 1",
+                OracleHelper.P("prot", protocolo)) == 1;
+        }
+
+        public IEnumerable<T> LerXml<T>(string protocolo, Func<TextReader, IEnumerable<T>> ler)
+        {
+            using (OracleConnection conn = OracleHelper.AbrirConexao())
+            using (OracleCommand cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT XML_LOTE FROM LOTES_RPS WHERE PROTOCOLO = :prot";
+                cmd.Parameters.Add(OracleHelper.P("prot", protocolo));
+                using (OracleDataReader resultado = cmd.ExecuteReader())
+                {
+                    if (!resultado.Read() || resultado.IsDBNull(0))
+                        throw new InvalidOperationException("XML ausente para o lote " + protocolo);
+                    using (OracleClob clob = resultado.GetOracleClob(0))
+                    using (TextReader xml = new LeitorClob(clob))
+                        foreach (T item in ler(xml))
+                            yield return item;
+                }
+            }
+        }
+
+        private sealed class LeitorClob : TextReader
+        {
+            private readonly OracleClob _clob;
+
+            public LeitorClob(OracleClob clob)
+            {
+                _clob = clob;
+            }
+
+            public override int Read(char[] buffer, int index, int count)
+            {
+                return _clob.Read(buffer, index, count);
+            }
+        }
+
+        public void Concluir(string protocolo, string erros)
+        {
+            OracleHelper.ExecuteNonQuery(
+                "UPDATE LOTES_RPS SET SITUACAO = :sit, ERROS = :erros, DT_PROCESSAMENTO = SYSDATE WHERE PROTOCOLO = :prot",
+                OracleHelper.P("sit", erros == null ? 4 : 3),
+                OracleHelper.P("erros", OracleDbType.Clob, erros),
                 OracleHelper.P("prot", protocolo));
-            if (o == null || o == DBNull.Value) return null;
-            return Convert.ToString(o);
         }
 
         public DataTable ObterProcessamento(string protocolo)
@@ -68,13 +112,6 @@ namespace NotaCarioca.Dados
                 sql = "UPDATE LOTES_RPS SET SITUACAO = :sit, DT_PROCESSAMENTO = SYSDATE WHERE PROTOCOLO = :prot";
             OracleHelper.ExecuteNonQuery(sql,
                 OracleHelper.P("sit", situacao),
-                OracleHelper.P("prot", protocolo));
-        }
-
-        public void SalvarErros(string protocolo, string xmlErros)
-        {
-            OracleHelper.ExecuteNonQuery("UPDATE LOTES_RPS SET ERROS = :erros WHERE PROTOCOLO = :prot",
-                OracleHelper.P("erros", OracleDbType.Clob, xmlErros),
                 OracleHelper.P("prot", protocolo));
         }
     }

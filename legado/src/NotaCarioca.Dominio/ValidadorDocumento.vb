@@ -41,36 +41,43 @@ Public Class ValidadorDocumento
         Return dv2 = CInt(d.Substring(10, 1))
     End Function
 
+    Public Shared Function NormalizarCpfOuCnpj(ByVal doc As String) As String
+        If doc Is Nothing Then Return ""
+        Dim texto As String = doc.Trim().Replace(".", "").Replace("/", "").Replace("-", "")
+        For Each c As Char In texto
+            Dim codigo As Integer = AscW(c)
+            If Not EhDigito(c) AndAlso Not (codigo >= 65 AndAlso codigo <= 90) AndAlso
+               Not (codigo >= 97 AndAlso codigo <= 122) Then Return ""
+        Next
+        Return texto.ToUpperInvariant()
+    End Function
+
     Public Shared Function ValidarCnpj(ByVal doc As String) As Boolean
-        If doc Is Nothing Then Return False
-        Dim d As String = doc.Trim().Replace(".", "").Replace("/", "").Replace("-", "")
-        If d.Length <> 14 Then Return False
-        If Not IsNumeric(d) Then Return False
-        If CLng(d) = 0 Then Return False
-        If TodosIguais(d) Then Return False
+        Dim d As String = NormalizarCpfOuCnpj(doc)
+        If d.Length <> 14 OrElse TodosIguais(d) Then Return False
+        If Not EhDigito(d(12)) OrElse Not EhDigito(d(13)) Then Return False
 
-        Dim pesos1() As Integer = {5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2}
-        Dim pesos2() As Integer = {6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2}
+        Return DigitoCnpj(d, 12) = AscW(d(12)) - 48 AndAlso
+               DigitoCnpj(d, 13) = AscW(d(13)) - 48
+    End Function
 
+    Private Shared Function DigitoCnpj(ByVal documento As String, ByVal quantidade As Integer) As Integer
         Dim soma As Integer = 0
-        For i As Integer = 0 To 11
-            soma += CInt(d.Substring(i, 1)) * pesos1(i)
+        For i As Integer = quantidade - 1 To 0 Step -1
+            Dim peso As Integer = 2 + ((quantidade - 1 - i) Mod 8)
+            soma += (AscW(documento(i)) - 48) * peso
         Next
         Dim resto As Integer = soma Mod 11
-        Dim dv1 As Integer = If(resto < 2, 0, 11 - resto)
-        If dv1 <> CInt(d.Substring(12, 1)) Then Return False
+        Return If(resto < 2, 0, 11 - resto)
+    End Function
 
-        soma = 0
-        For i As Integer = 0 To 12
-            soma += CInt(d.Substring(i, 1)) * pesos2(i)
-        Next
-        resto = soma Mod 11
-        Dim dv2 As Integer = If(resto < 2, 0, 11 - resto)
-        Return dv2 = CInt(d.Substring(13, 1))
+    Private Shared Function EhDigito(ByVal c As Char) As Boolean
+        Dim codigo As Integer = AscW(c)
+        Return codigo >= 48 AndAlso codigo <= 57
     End Function
 
     Public Shared Function ValidarCpfOuCnpj(ByVal doc As String) As Boolean
-        Dim d As String = SomenteDigitos(doc)
+        Dim d As String = NormalizarCpfOuCnpj(doc)
         If d.Length = 11 Then Return ValidarCpf(d)
         If d.Length = 14 Then Return ValidarCnpj(d)
         Return False

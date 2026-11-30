@@ -91,9 +91,13 @@ namespace NotaCarioca.Servicos
 
             string docOriginal = Convert.ToString(r["TOMADOR_DOCUMENTO"]);
             string tag = docOriginal.Length > 11 ? "Cnpj" : "Cpf";
-            string docNumero = Convert.ToInt64(r["TOMADOR_DOCUMENTO"]).ToString();
+            // Clientes antigos recebem documentos numericos sem os zeros iniciais no XML.
+            long numeroDocumento;
+            string docXml = long.TryParse(docOriginal, NumberStyles.None, Inv, out numeroDocumento)
+                ? numeroDocumento.ToString(Inv)
+                : docOriginal;
             sb.Append("<TomadorServico><IdentificacaoTomador><CpfCnpj>");
-            sb.Append("<").Append(tag).Append(">").Append(docNumero).Append("</").Append(tag).Append(">");
+            sb.Append("<").Append(tag).Append(">").Append(Esc(docXml)).Append("</").Append(tag).Append(">");
             sb.Append("</CpfCnpj></IdentificacaoTomador>");
             sb.Append("<RazaoSocial>").Append(Esc(Convert.ToString(r["TOMADOR_RAZAO"]))).Append("</RazaoSocial>");
             sb.Append("</TomadorServico>");
