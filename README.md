@@ -22,7 +22,7 @@ A conexão padrão aponta para o Oracle do Compose. Para outra instância de tes
 
 ## Migrações e operação
 
-A inicialização de **volume novo** aplica os scripts `V*.sql` em ordem após a carga sintética. Em volume existente, aplique uma vez V001, V001a, V002, V003 e V004 por SQL*Plus, nessa ordem, como dono do schema, antes de iniciar o host novo. Drene os workers antigos e avalie protocolos já incompletos. Valide a unicidade de RPS antes de V002 e monitore locks da indexação online. Os scripts de rollback estão em `db/migrations/`. Coordene o rollback com a versão da aplicação e preservação dos dados emitidos. A reconciliação das guias históricas é uma operação separada, descrita no CH-01.
+A inicialização de **volume novo** aplica os scripts `V*.sql` em ordem após a carga sintética. Em volume existente, aplique uma vez V001, V001a, V002, V003, V004 e V005 por SQL*Plus, nessa ordem, como dono do schema, antes de iniciar o host novo. Drene os workers antigos e avalie protocolos já incompletos. Valide a unicidade de RPS antes de V002 e monitore locks da indexação online. Os scripts de rollback estão em `db/migrations/`. Coordene o rollback com a versão da aplicação e preservação dos dados emitidos. A reconciliação das guias históricas é uma operação separada, descrita no CH-01.
 
 ## Ordem de trabalho
 
@@ -30,9 +30,9 @@ A inicialização de **volume novo** aplica os scripts `V*.sql` em ordem após a
 2. CH-02 e CH-03, para proteger numeração e unicidade antes de retomar lotes interrompidos.
 3. CH-04 e CNPJ, que compartilham o tratamento textual de documentos, além da revisão do PR-118.
 
-A investigação e alguns testes foram feitos em paralelo. Cada chamado tem reprodução, resultado, risco e tratamento de dados em [docs/chamados](docs/chamados). A evolução do cadastro está em [CNPJ alfanumérico](docs/CNPJ-ALFANUMERICO.md) e a decisão sobre o patch está na [revisão do PR-118](revisao/REVIEW-PR-118.md).
+A investigação e alguns testes foram feitos em paralelo. Cada chamado tem reprodução, resultado, risco e tratamento de dados em [docs/chamados](docs/chamados). A evolução do cadastro está em [CNPJ alfanumérico](docs/CNPJ-ALFANUMERICO.md) e a decisão sobre o patch está na [revisão do PR-118](revisao/REVIEW-PR-118.md). O [guia de plantão](docs/PLANTAO.md) reúne as primeiras verificações por sintoma.
 
-Com mais tempo, eu mediria pico de memória e vazão com IIS e 50 mil notas válidas, testaria deploy e rollback em Oracle 19c com dados representativos e coordenaria testes com o escritor de pagamentos em produção. A base local usa Oracle Free 23, com SQL e PL/SQL compatíveis com 19c. A entrada SOAP continua textual por contrato. A retomada automática cobre lotes iniciados pela versão nova.
+Compilei os dois alvos e executei as suítes também numa instância Oracle Database 19c Enterprise Edition em Docker, com a carga de volume e as migrações. O [relatório de medição](docs/medicoes/ch-03.md) compara lotes de 50 mil RPS válidos. Em um ambiente representativo de produção, eu repetiria as medições sob IIS, ensaiaria a janela de migração com tráfego e integraria aos testes o serviço de pagamento. A entrada SOAP é textual por contrato e a retomada automática cobre lotes iniciados pela versão nova.
 
 ## Enunciado original
 
