@@ -21,8 +21,21 @@ namespace NotaCarioca.Dados
             return Convert.ToInt32(encontrado) > 0;
         }
 
+        public long? ObterNumeroEmitido(OracleConnection conn, OracleTransaction tx, long prestadorId,
+                                       string serie, long numero, string protocolo, int indice)
+        {
+            string sql = "SELECT n.NUMERO FROM RPS r JOIN NFSE n ON n.ID = r.NFSE_ID " +
+                         "WHERE r.PRESTADOR_ID = :prest AND r.NUMERO = :num AND r.PROTOCOLO = :prot " +
+                         "AND r.ORDEM_LOTE = :ordem AND (r.SERIE = :serie OR (r.SERIE IS NULL AND :serie IS NULL))";
+            object valor = OracleHelper.ExecuteScalar(conn, tx, sql,
+                OracleHelper.P("prest", prestadorId), OracleHelper.P("num", numero),
+                OracleHelper.P("prot", protocolo), OracleHelper.P("ordem", indice),
+                OracleHelper.P("serie", OracleDbType.Varchar2, serie));
+            return valor == null || valor == DBNull.Value ? (long?)null : Convert.ToInt64(valor);
+        }
+
         public long Inserir(OracleConnection conn, OracleTransaction tx, long prestadorId, long numero, string serie, int tipo,
-                            DateTime dtEmissao, string protocolo, string tomadorDoc, string tomadorRazao)
+                            DateTime dtEmissao, string protocolo, string tomadorDoc, string tomadorRazao, int? ordemLote = null)
         {
             long id = Convert.ToInt64(OracleHelper.ExecuteScalar(conn, tx, "SELECT SEQ_RPS.NEXTVAL FROM DUAL"));
 
@@ -40,8 +53,8 @@ namespace NotaCarioca.Dados
             }
 
             string sql = "INSERT INTO RPS (ID, PRESTADOR_ID, NUMERO, SERIE, TIPO, DT_EMISSAO, PROTOCOLO, " +
-                         "TOMADOR_CNPJ, TOMADOR_CNPJ_TEXTO, TOMADOR_CPF, TOMADOR_RAZAO) " +
-                         "VALUES (:id, :prest, :num, :serie, :tipo, :dt, :prot, :cnpj, :cnpjTexto, :cpf, :razao)";
+                         "TOMADOR_CNPJ, TOMADOR_CNPJ_TEXTO, TOMADOR_CPF, TOMADOR_RAZAO, ORDEM_LOTE) " +
+                         "VALUES (:id, :prest, :num, :serie, :tipo, :dt, :prot, :cnpj, :cnpjTexto, :cpf, :razao, :ordem)";
             OracleHelper.ExecuteNonQuery(conn, tx, sql,
                 OracleHelper.P("id", id),
                 OracleHelper.P("prest", prestadorId),
@@ -53,7 +66,7 @@ namespace NotaCarioca.Dados
                 OracleHelper.P("cnpj", OracleDbType.Int64, cnpj),
                 OracleHelper.P("cnpjTexto", OracleDbType.Varchar2, cnpjTexto),
                 OracleHelper.P("cpf", OracleDbType.Int64, cpf),
-                OracleHelper.P("razao", tomadorRazao));
+                OracleHelper.P("razao", tomadorRazao), OracleHelper.P("ordem", OracleDbType.Int32, ordemLote));
             return id;
         }
     }

@@ -39,7 +39,7 @@ namespace NotaCarioca.Dados
         {
             List<string> lista = new List<string>();
             DataTable dt = OracleHelper.ExecuteDataTable(
-                "SELECT PROTOCOLO FROM LOTES_RPS WHERE SITUACAO = 1 ORDER BY DT_RECEBIMENTO, PROTOCOLO");
+                "SELECT l.PROTOCOLO FROM LOTES_RPS l WHERE l.SITUACAO = 1 OR (l.SITUACAO = 2 AND EXISTS (SELECT 1 FROM LOTES_RPS_EXECUCAO e WHERE e.PROTOCOLO = l.PROTOCOLO)) ORDER BY l.DT_RECEBIMENTO, l.PROTOCOLO");
             foreach (DataRow r in dt.Rows)
             {
                 lista.Add(Convert.ToString(r["PROTOCOLO"]));
@@ -47,11 +47,37 @@ namespace NotaCarioca.Dados
             return lista;
         }
 
-        public bool TentarIniciar(string protocolo)
+        public void ProcessarComExclusividade(string protocolo, Action processar)
         {
-            return OracleHelper.ExecuteNonQuery(
-                "UPDATE LOTES_RPS SET SITUACAO = 2 WHERE PROTOCOLO = :prot AND SITUACAO = 1",
-                OracleHelper.P("prot", protocolo)) == 1;
+            try
+            {
+                OracleHelper.ExecuteNonQuery(
+                    "INSERT INTO LOTES_RPS_EXECUCAO (PROTOCOLO) " +
+                    "SELECT l.PROTOCOLO FROM LOTES_RPS l WHERE l.PROTOCOLO = :prot AND l.SITUACAO = 1 " +
+                    "AND NOT EXISTS (SELECT 1 FROM LOTES_RPS_EXECUCAO e WHERE e.PROTOCOLO = l.PROTOCOLO)",
+                    OracleHelper.P("prot", protocolo));
+            }
+            catch (OracleException ex) when (ex.Number == 1 && ex.Message.Contains("PK_LOTES_RPS_EXECUCAO"))
+            {
+                // Outro worker criou o registro de controle. A posse e decidida abaixo.
+            }
+
+            using (OracleConnection conn = OracleHelper.AbrirConexao())
+            using (OracleTransaction tx = conn.BeginTransaction())
+            {
+                object lockObtido = OracleHelper.ExecuteScalar(conn, tx,
+                    "SELECT PROTOCOLO FROM LOTES_RPS_EXECUCAO WHERE PROTOCOLO = :prot FOR UPDATE SKIP LOCKED",
+                    OracleHelper.P("prot", protocolo));
+                if (lockObtido == null || lockObtido == DBNull.Value) return;
+
+                // O registro de controle fica bloqueado enquanto a sessao viver.
+                // A situacao do lote e publicada em outra sessao para as consultas SOAP.
+                if (OracleHelper.ExecuteNonQuery(
+                    "UPDATE LOTES_RPS SET SITUACAO = 2 WHERE PROTOCOLO = :prot AND SITUACAO IN (1, 2)",
+                    OracleHelper.P("prot", protocolo)) != 1) return;
+                processar();
+                tx.Commit();
+            }
         }
 
         public IEnumerable<T> LerXml<T>(string protocolo, Func<TextReader, IEnumerable<T>> ler)

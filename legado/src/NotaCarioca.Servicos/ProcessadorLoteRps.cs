@@ -28,15 +28,13 @@ namespace NotaCarioca.Servicos
             {
                 Parallel.ForEach(_lotes.ObterPendentes(), new ParallelOptions { MaxDegreeOfParallelism = 4 }, protocolo =>
                 {
-                    if (!_lotes.TentarIniciar(protocolo)) return;
                     try
                     {
-                        ProcessarLote(protocolo);
+                        _lotes.ProcessarComExclusividade(protocolo, () => ProcessarLote(protocolo));
                     }
                     catch (Exception ex)
                     {
                         Console.WriteLine("falha no lote {0}: {1}", protocolo, ex);
-                        _lotes.AtualizarSituacao(protocolo, 1);
                     }
                 });
             }
@@ -105,7 +103,7 @@ namespace NotaCarioca.Servicos
                     if (!_rps.Existe(conn, tx, prestadorId, rps.Serie, rps.Numero))
                     {
                         long rpsId = _rps.Inserir(conn, tx, prestadorId, rps.Numero, rps.Serie, rps.Tipo, rps.DataEmissao,
-                                                  protocolo, rps.TomadorDocumento, rps.TomadorRazaoSocial);
+                                                  protocolo, rps.TomadorDocumento, rps.TomadorRazaoSocial, rps.Indice);
 
                         decimal aliquota = CalculoIss.AliquotaEfetiva(itens[rps.ItemListaServico], regime);
                         decimal baseCalculo = CalculoIss.CalcularBase(rps.ValorServicos, rps.ValorDeducoes);
@@ -125,6 +123,14 @@ namespace NotaCarioca.Servicos
                     }
                     else
                     {
+                        long? numeroEmitido = _rps.ObterNumeroEmitido(conn, tx, prestadorId,
+                            rps.Serie, rps.Numero, protocolo, rps.Indice);
+                        if (numeroEmitido.HasValue)
+                        {
+                            res.Sucesso = true;
+                            res.NfseNumero = numeroEmitido.Value;
+                            return res;
+                        }
                         tx.Rollback();
                         return Erro(res, CodigosRetorno.E060);
                     }
