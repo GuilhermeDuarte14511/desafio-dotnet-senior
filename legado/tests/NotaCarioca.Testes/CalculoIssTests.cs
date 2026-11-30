@@ -31,6 +31,12 @@ namespace NotaCarioca.Testes
         }
 
         [TestMethod]
+        public void Iss_MeioCentavo_UsaPrecisaoDecimal()
+        {
+            Assert.AreEqual(0.04m, CalculoIss.CalcularValorIss(0.70m, 0.05m, "N"));
+        }
+
+        [TestMethod]
         public void Base_DescontaDeducoes()
         {
             Assert.AreEqual(900m, CalculoIss.CalcularBase(1000m, 100m));
