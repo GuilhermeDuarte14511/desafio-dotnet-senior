@@ -38,25 +38,92 @@ namespace NotaCarioca.Servicos
             return -1m;
         }
 
-        public static LoteLido LerCabecalho(XmlDocument doc)
+        public static LoteLido LerCabecalho(string xml, out int quantidade)
         {
-            XmlNode raiz = doc.DocumentElement;
-            if (raiz == null || raiz.Name != "EnviarLoteRpsEnvio")
-                throw new XmlException("Elemento raiz inesperado.");
-            XmlNode lote = raiz.SelectSingleNode("LoteRps");
-            if (lote == null)
-                throw new XmlException("LoteRps ausente.");
+            quantidade = 0;
+            LoteLido cabecalho = null;
+            using (XmlReader leitor = XmlReader.Create(new StringReader(xml)))
+            {
+                if (leitor.MoveToContent() != XmlNodeType.Element || leitor.Name != "EnviarLoteRpsEnvio")
+                    throw new XmlException("Elemento raiz inesperado.");
 
-            LoteLido l = new LoteLido();
-            long numero;
-            long.TryParse(Texto(lote, "NumeroLote") ?? "0", out numero);
-            l.NumeroLote = numero;
-            l.Cnpj = Texto(lote, "Prestador/Cnpj");
-            l.InscricaoMunicipal = Texto(lote, "Prestador/InscricaoMunicipal");
-            int q;
-            int.TryParse(Texto(lote, "QuantidadeRps") ?? "0", out q);
-            l.QuantidadeInformada = q;
-            return l;
+                while (leitor.Read())
+                {
+                    if (leitor.Depth != 1 || !leitor.IsStartElement("LoteRps", ""))
+                        continue;
+
+                    bool primeiro = cabecalho == null;
+                    if (primeiro) cabecalho = new LoteLido();
+                    quantidade += LerLote(leitor, primeiro ? cabecalho : null);
+                }
+            }
+
+            if (cabecalho == null) throw new XmlException("LoteRps ausente.");
+            return cabecalho;
+        }
+
+        private static int LerLote(XmlReader leitor, LoteLido cabecalho)
+        {
+            int quantidade = 0;
+            bool leuNumero = false;
+            bool leuPrestador = false;
+            bool leuQuantidade = false;
+            using (XmlReader lote = leitor.ReadSubtree())
+            {
+                while (lote.Read())
+                {
+                    if (lote.NodeType != XmlNodeType.Element || lote.Depth != 1 || lote.NamespaceURI.Length != 0)
+                        continue;
+
+                    if (lote.Name == "ListaRps")
+                    {
+                        quantidade += ContarRps(lote);
+                    }
+                    else if (cabecalho != null)
+                    {
+                        switch (lote.Name)
+                        {
+                            case "NumeroLote" when !leuNumero:
+                                long.TryParse(LerNo(lote).InnerText.Trim(), out cabecalho.NumeroLote);
+                                leuNumero = true;
+                                break;
+                            case "Prestador" when !leuPrestador:
+                                XmlNode prestador = LerNo(lote);
+                                cabecalho.Cnpj = Texto(prestador, "Cnpj");
+                                cabecalho.InscricaoMunicipal = Texto(prestador, "InscricaoMunicipal");
+                                leuPrestador = true;
+                                break;
+                            case "QuantidadeRps" when !leuQuantidade:
+                                int.TryParse(LerNo(lote).InnerText.Trim(), out cabecalho.QuantidadeInformada);
+                                leuQuantidade = true;
+                                break;
+                        }
+                    }
+                }
+            }
+            return quantidade;
+        }
+
+        private static int ContarRps(XmlReader leitor)
+        {
+            int quantidade = 0;
+            using (XmlReader lista = leitor.ReadSubtree())
+            {
+                while (lista.Read())
+                {
+                    if (lista.Depth == 1 && lista.IsStartElement("Rps", ""))
+                        quantidade++;
+                }
+            }
+            return quantidade;
+        }
+
+        private static XmlNode LerNo(XmlReader leitor)
+        {
+            XmlDocument doc = new XmlDocument();
+            using (XmlReader trecho = leitor.ReadSubtree())
+                doc.Load(trecho);
+            return doc.DocumentElement;
         }
 
         public static IEnumerable<RpsLote> LerItens(TextReader xml)
@@ -69,16 +136,13 @@ namespace NotaCarioca.Servicos
                 {
                     if (leitor.NodeType != XmlNodeType.Element || leitor.Depth >= caminho.Length)
                         continue;
-                    caminho[leitor.Depth] = leitor.Name;
+                    caminho[leitor.Depth] = leitor.NamespaceURI.Length == 0 ? leitor.Name : null;
                     if (leitor.Depth != 4 || caminho[0] != "EnviarLoteRpsEnvio" ||
                         caminho[1] != "LoteRps" || caminho[2] != "ListaRps" ||
                         caminho[3] != "Rps" || caminho[4] != "InfRps")
                         continue;
 
-                    XmlDocument item = new XmlDocument();
-                    using (XmlReader trecho = leitor.ReadSubtree())
-                        item.Load(trecho);
-                    yield return LerItem(item.DocumentElement, indice++);
+                    yield return LerItem(LerNo(leitor), indice++);
                 }
             }
         }

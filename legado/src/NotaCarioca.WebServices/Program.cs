@@ -59,16 +59,10 @@ namespace NotaCarioca.WebServices
                 string acao = ctx.Request.Headers["SOAPAction"].ToString().Trim().Trim('"');
                 string operacao = acao.Substring(acao.LastIndexOf('/') + 1);
 
-                string corpo;
-                using (StreamReader sr = new StreamReader(ctx.Request.Body, Encoding.UTF8))
-                {
-                    corpo = await sr.ReadToEndAsync();
-                }
-
                 string saida;
                 try
                 {
-                    string entrada = LerInputXml(corpo);
+                    string entrada = await LerInputXml(ctx.Request.Body);
                     NfseWS ws = new NfseWS();
                     switch (operacao)
                     {
@@ -108,15 +102,16 @@ namespace NotaCarioca.WebServices
             app.Run();
         }
 
-        private static string LerInputXml(string envelope)
+        private static async System.Threading.Tasks.Task<string> LerInputXml(Stream envelope)
         {
-            using (XmlReader xr = XmlReader.Create(new StringReader(envelope)))
+            using (StreamReader texto = new StreamReader(envelope, Encoding.UTF8, true, 4096, true))
+            using (XmlReader xr = XmlReader.Create(texto, new XmlReaderSettings { Async = true }))
             {
-                while (xr.Read())
+                while (await xr.ReadAsync())
                 {
                     if (xr.NodeType == XmlNodeType.Element && xr.LocalName == "inputXML")
                     {
-                        return xr.ReadElementContentAsString();
+                        return await xr.ReadElementContentAsStringAsync();
                     }
                 }
             }

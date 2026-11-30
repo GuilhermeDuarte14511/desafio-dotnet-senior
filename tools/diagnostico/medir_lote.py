@@ -1,4 +1,4 @@
-"""Mede um lote SOAP em uma réplica exclusiva de teste com Oracle Free."""
+"""Mede um lote SOAP em uma réplica exclusiva de teste com Oracle."""
 import argparse
 import datetime
 import html
@@ -21,16 +21,17 @@ def docker(*args, sql=None):
                           capture_output=True, check=True).stdout
 
 
-def oracle(container, instrucao, sys=False):
+def oracle(container, instrucao, sys=False, sid=None):
     conexao = "/ as sysdba" if sys else "NFSE_OWNER/nfse_dev_123@//localhost:1521/FREEPDB1"
     sessao = "ALTER SESSION SET CONTAINER = FREEPDB1;\n" if sys else ""
     sql = f"whenever sqlerror exit failure\nset pages 0 feedback off heading off\n{sessao}{instrucao}\nexit\n"
-    return docker("exec", "-i", container, "sqlplus", "-s", "-L", conexao, sql=sql).strip()
+    opcoes = ["-e", f"ORACLE_SID={sid}"] if sid else []
+    return docker("exec", "-i", *opcoes, container, "sqlplus", "-s", "-L", conexao, sql=sql).strip()
 
 
-def stats(container):
+def stats(container, sid):
     nomes = ", ".join(f"'{nome}'" for nome in STATS)
-    linhas = oracle(container, f"SELECT name || '|' || value FROM v$sysstat WHERE name IN ({nomes});", sys=True)
+    linhas = oracle(container, f"SELECT name || '|' || value FROM v$sysstat WHERE name IN ({nomes});", sys=True, sid=sid)
     return {k.strip(): int(v.strip()) for k, v in (linha.split("|") for linha in linhas.splitlines() if "|" in linha)}
 
 
@@ -107,6 +108,7 @@ def enviar(url, im, corpo):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--oracle", required=True)
+    parser.add_argument("--oracle-sid", help="SID para autenticação local no container, por exemplo ORCLCDB no 19c")
     parser.add_argument("--url", required=True)
     parser.add_argument("--host-docker", required=True)
     parser.add_argument("--im", required=True, help="Inscrição inédita nesta base sintética")
@@ -124,12 +126,12 @@ def main():
     if enviar(args.url, args.im, warmup)[1] != "4":
         raise RuntimeError("O aquecimento retornou com erros")
     corpo = envelope("RecepcionarLoteRps", lote(args.im, args.quantidade, "MED", data))
-    antes = stats(args.oracle)
+    antes = stats(args.oracle, args.oracle_sid)
     memoria_antes = memoria(args.host_docker)
     print(f"Enviando {args.quantidade} RPS, {len(corpo)} bytes", flush=True)
     protocolo, situacao, recepcao, total = enviar(args.url, args.im, corpo)
     memoria_depois = memoria(args.host_docker)
-    depois = stats(args.oracle)
+    depois = stats(args.oracle, args.oracle_sid)
     emitidos = int(oracle(args.oracle, "SELECT COUNT(*) FROM RPS r JOIN NFSE n ON n.ID = r.NFSE_ID "
                           f"WHERE r.PROTOCOLO = '{protocolo}';"))
     resultado = {
