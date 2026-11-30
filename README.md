@@ -1,5 +1,41 @@
 # Desafio Técnico — Engenheiro(a) de Software Sênior (.NET / Oracle)
 
+## Executar a entrega
+
+Requer Docker com containers Linux e SDK .NET 8. O Oracle da réplica carrega aproximadamente 2 milhões de notas na primeira subida.
+
+```sh
+docker compose up -d --build --wait
+curl http://localhost:8080/health
+dotnet build legado/NotaCarioca.sln -c Release
+```
+
+Para rodar os testes contra a base local, pare o host durante a suíte. Os testes chamam o processador diretamente e usam os próprios registros de teste.
+
+```sh
+docker compose stop webservices
+dotnet test legado/tests/NotaCarioca.Testes -c Release -f net8.0
+docker compose start webservices
+```
+
+A conexão padrão aponta para o Oracle do Compose. Para outra instância de teste, configure `NFSE_CONNECTION_STRING`. Em Windows com .NET Framework 4.8, a mesma suíte pode ser chamada com `-f net48`. Os testes de medição de alocações usam APIs do .NET 8 e rodam nesse target. O GitHub Actions compila os dois targets, roda a suíte completa contra Oracle no Linux e roda os testes unitários no .NET Framework em Windows.
+
+## Migrações e operação
+
+A inicialização de **volume novo** aplica os scripts `V*.sql` em ordem após a carga sintética. Em volume existente, aplique uma vez V001, V001a, V002, V003 e V004 por SQL*Plus, nessa ordem, como dono do schema, antes de iniciar o host novo. Drene os workers antigos e avalie protocolos já incompletos. Valide a unicidade de RPS antes de V002 e monitore locks da indexação online. Os scripts de rollback estão em `db/migrations/`. Coordene o rollback com a versão da aplicação e preservação dos dados emitidos. A reconciliação das guias históricas é uma operação separada, descrita no CH-01.
+
+## Ordem de trabalho
+
+1. CH-01 e CH-05, porque alteram o que o contribuinte paga e compartilham o recálculo da guia.
+2. CH-02 e CH-03, para proteger numeração e unicidade antes de retomar lotes interrompidos.
+3. CH-04 e CNPJ, que compartilham o tratamento textual de documentos, além da revisão do PR-118.
+
+A investigação e alguns testes foram feitos em paralelo. Cada chamado tem reprodução, resultado, risco e tratamento de dados em [docs/chamados](docs/chamados). A evolução do cadastro está em [CNPJ alfanumérico](docs/CNPJ-ALFANUMERICO.md) e a decisão sobre o patch está na [revisão do PR-118](revisao/REVIEW-PR-118.md).
+
+Com mais tempo, eu mediria pico de memória e vazão com IIS e 50 mil notas válidas, testaria deploy e rollback em Oracle 19c com dados representativos e coordenaria testes com o escritor de pagamentos em produção. A base local usa Oracle Free 23, com SQL e PL/SQL compatíveis com 19c. A entrada SOAP continua textual por contrato. A retomada automática cobre lotes iniciados pela versão nova.
+
+## Enunciado original
+
 ## Contexto
 
 O **Nota Carioca** é a plataforma de emissão de notas fiscais de serviço eletrônicas (NFS-e) do Rio de Janeiro: um monolito .NET Framework com Oracle 19c que processa milhões de notas por ano. Cada nota emitida vira ISS a recolher; cada guia errada vira reclamação na ouvidoria, retrabalho na fiscalização e, no limite, cobrança indevida a um contribuinte. Prazos regulatórios não esperam.
