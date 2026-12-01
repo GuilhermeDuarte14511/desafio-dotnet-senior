@@ -1,0 +1,7 @@
+# Plantão do Nota Carioca
+
+1. Anote o protocolo, a inscrição municipal, a competência e o horário. Confirme quando o sintoma começou e se atinge outros prestadores. Use esses identificadores nos logs e evite guardar o XML completo do contribuinte.
+2. **Guia divergente ou cancelamento.** Compare `GUIAS.VALOR_ISS` com a soma de `NFSE.VALOR_ISS` das notas normais e não retidas. Rode a auditoria do [CH-01](chamados/CH-01.md) na faixa afetada. Confirme se houve pagamento concorrente. Preserve notas emitidas e guias pagas e encaminhe divergências nessas guias à área fiscal.
+3. **Lote lento, interrompido ou duplicado.** Consulte o estado e os erros por protocolo e confira quantos RPS têm NFS-e vinculada. Para lotes novos em estado 2, verifique se o worker ainda possui o lock da linha em `LOTES_RPS_EXECUCAO`. Se o worker caiu, acompanhe a retomada pelo mesmo protocolo. Em `ORA-00001`, identifique o índice ou a restrição antes de decidir qualquer ação. [CH-02](chamados/CH-02.md) e [CH-03](chamados/CH-03.md).
+4. **Timeout de consulta.** Guarde documento de teste, intervalo, página e plano real. Compare a cardinalidade, os buffers e os filtros do [CH-04](chamados/CH-04.md) antes de alterar timeout ou índice.
+5. **Após a intervenção.** Repita o cenário, compare status e valores e anote duração e número de contribuintes. Para migrações, registre quais scripts foram aplicados e valide a versão dos objetos antes de reabrir a rotina.

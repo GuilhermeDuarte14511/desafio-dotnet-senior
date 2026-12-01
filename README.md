@@ -1,5 +1,64 @@
 # Desafio Técnico — Engenheiro(a) de Software Sênior (.NET / Oracle)
 
+## Rodar a réplica
+
+Use Docker com containers Linux, Docker Compose v2 e SDK .NET 8 para compilar e rodar os testes no host. O Compose usa as portas locais `8080` para o SOAP e `1521` para o Oracle. Execute os comandos na raiz do repositório. No Windows PowerShell, use `curl.exe` nos exemplos.
+
+```sh
+docker compose up -d --build --wait
+docker compose ps
+curl http://localhost:8080/health
+```
+
+A primeira subida leva alguns minutos. O Oracle cria o schema, carrega aproximadamente 2 milhões de notas sintéticas e aplica as migrações. O `/health` deve retornar `OK`. Enquanto a primeira carga estiver rodando, acompanhe `docker compose logs -f oracle`. Se o Oracle estiver saudável e o host SOAP ainda não responder, veja `docker compose logs --tail 100 webservices`. Se o Docker reclamar de porta ocupada, libere a porta ou ajuste o mapeamento em `docker-compose.yml`.
+
+### Fazer uma consulta SOAP
+
+O WSDL está em `http://localhost:8080/NfseWS.asmx?wsdl`. Este exemplo usa o documento e o período da carga de demonstração. A resposta SOAP traz o XML da operação no campo `outputXML`.
+
+```sh
+curl -fsS -H "Content-Type: text/xml; charset=utf-8" -H "SOAPAction: http://notacarioca.rio.gov.br/ConsultarNfseServicoTomado" --data-binary "@tools/exemplos/05-consultar-nfse-servico-tomado.xml" http://localhost:8080/NfseWS.asmx
+```
+
+As outras operações têm pedidos e respostas de referência em [tools/exemplos](tools/exemplos). Com `just` e Bash instalados, `just lote 1000` gera e envia um lote de teste. Use o protocolo retornado para acompanhar a situação e consultar o resultado.
+
+### Compilar e rodar os testes
+
+Deixe o Oracle rodando e pare o host SOAP enquanto roda os testes de integração. A suíte chama o processador de lotes diretamente e o host tem um worker que consulta a mesma fila.
+
+```sh
+docker compose stop webservices
+dotnet build legado/NotaCarioca.sln -c Release
+dotnet test legado/tests/NotaCarioca.Testes -c Release -f net8.0 --no-build
+docker compose start webservices
+```
+
+A conexão padrão usa o usuário de desenvolvimento do Compose em `localhost:1521/FREEPDB1`. Para uma instância separada de teste, defina `NFSE_CONNECTION_STRING` na sessão que executa o `dotnet test`. Em Windows com .NET Framework 4.8, repita o comando usando `-f net48` antes de religar o host. Para rodar só os testes sem banco, acrescente `--filter 'TestCategory!=Oracle'`. Os testes de alocação rodam no .NET 8. O GitHub Actions roda a suíte completa contra Oracle no Linux e os testes unitários do .NET Framework em Windows.
+
+### Encerrar a réplica
+
+`docker compose down` encerra os containers e conserva o volume do Oracle para a próxima subida. Para recriar a base do zero, `docker compose down -v` apaga o volume com os dados locais. Na próxima subida, a carga e as migrações rodam novamente.
+
+## Migrações e operação
+
+A inicialização de **volume novo** aplica os scripts `V*.sql` em ordem após a carga sintética. Em volume existente, aplique uma vez V001, V001a, V002, V003, V004 e V005 por SQL*Plus, nessa ordem, como dono do schema, antes de iniciar o host novo. Drene os workers antigos e avalie protocolos já incompletos. Valide a unicidade de RPS antes de V002 e monitore locks da indexação online. Os scripts de rollback estão em `db/migrations/`. Coordene o rollback com a versão da aplicação e preservação dos dados emitidos. A reconciliação das guias históricas é uma operação separada, descrita no CH-01.
+
+## Ordem de trabalho
+
+1. CH-01 e CH-05, porque alteram o que o contribuinte paga e compartilham o recálculo da guia.
+2. CH-02 e CH-03, para proteger numeração e unicidade antes de retomar lotes interrompidos.
+3. CH-04 e CNPJ, que compartilham o tratamento textual de documentos, além da revisão do PR-118.
+
+A investigação e alguns testes foram feitos em paralelo. Cada chamado tem reprodução, resultado, risco e tratamento de dados em [docs/chamados](docs/chamados). A evolução do cadastro está em [CNPJ alfanumérico](docs/CNPJ-ALFANUMERICO.md) e a decisão sobre o patch está na [revisão do PR-118](revisao/REVIEW-PR-118.md). O [guia de plantão](docs/PLANTAO.md) reúne as primeiras verificações por sintoma.
+
+## Limites da validação
+
+Compilei os dois alvos e executei as suítes contra Oracle Free e Oracle 19c Enterprise Edition em Docker, com a carga de volume e as migrações. O [relatório de medição](docs/medicoes/ch-03.md) compara lotes de 50 mil RPS válidos no host SOAP da réplica. A retomada automática cobre lotes iniciados pela versão nova.
+
+Para uma implantação, eu repetiria as medições sob IIS com lotes simultâneos, ensaiaria a janela de migração com tráfego e integraria aos testes o serviço de pagamento.
+
+## Enunciado original
+
 ## Contexto
 
 O **Nota Carioca** é a plataforma de emissão de notas fiscais de serviço eletrônicas (NFS-e) do Rio de Janeiro: um monolito .NET Framework com Oracle 19c que processa milhões de notas por ano. Cada nota emitida vira ISS a recolher; cada guia errada vira reclamação na ouvidoria, retrabalho na fiscalização e, no limite, cobrança indevida a um contribuinte. Prazos regulatórios não esperam.

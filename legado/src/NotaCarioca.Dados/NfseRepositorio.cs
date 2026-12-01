@@ -34,7 +34,7 @@ namespace NotaCarioca.Dados
                 cmd.Parameters.Add(OracleHelper.P("p_aliquota", OracleDbType.Decimal, aliquota));
                 cmd.Parameters.Add(OracleHelper.P("p_valor_iss", OracleDbType.Decimal, valorIss));
                 cmd.Parameters.Add(OracleHelper.P("p_iss_retido", OracleDbType.Varchar2, issRetido ? "S" : "N"));
-                cmd.Parameters.Add(OracleHelper.P("p_tomador_doc", OracleDbType.Varchar2, ValidadorDocumento.SomenteDigitos(tomadorDoc)));
+                cmd.Parameters.Add(OracleHelper.P("p_tomador_doc", OracleDbType.Varchar2, ValidadorDocumento.NormalizarCpfOuCnpj(tomadorDoc)));
                 cmd.Parameters.Add(OracleHelper.P("p_tomador_razao", OracleDbType.Varchar2, tomadorRazao));
 
                 OracleParameter oId = new OracleParameter("o_nfse_id", OracleDbType.Int64);
@@ -114,7 +114,7 @@ namespace NotaCarioca.Dados
                 "     AND n.DT_EMISSAO >= :ini AND n.DT_EMISSAO < :fim" + filtroTomador +
                 "   ORDER BY n.DT_EMISSAO, n.ID" +
                 " ) a WHERE ROWNUM <= :limite" +
-                ") WHERE RN > :deslocamento";
+                ") WHERE RN > :deslocamento ORDER BY RN";
 
             OracleParameter[] ps;
             if (filtroTomador.Length > 0)
@@ -123,9 +123,9 @@ namespace NotaCarioca.Dados
                     OracleHelper.P("prest", prestadorId),
                     OracleHelper.P("fim", OracleDbType.Date, fim.Date),
                     OracleHelper.P("ini", OracleDbType.Date, ini.Date),
-                    OracleHelper.P("doc", ValidadorDocumento.SomenteDigitos(tomadorDoc)),
-                    OracleHelper.P("limite", pagina * TamanhoPagina + 1),
-                    OracleHelper.P("deslocamento", (pagina - 1) * TamanhoPagina)
+                    OracleHelper.P("doc", OracleDbType.Varchar2, ValidadorDocumento.NormalizarCpfOuCnpj(tomadorDoc)),
+                    OracleHelper.P("limite", (long)pagina * TamanhoPagina + 1),
+                    OracleHelper.P("deslocamento", ((long)pagina - 1) * TamanhoPagina)
                 };
             }
             else
@@ -134,8 +134,8 @@ namespace NotaCarioca.Dados
                     OracleHelper.P("prest", prestadorId),
                     OracleHelper.P("fim", OracleDbType.Date, fim.Date),
                     OracleHelper.P("ini", OracleDbType.Date, ini.Date),
-                    OracleHelper.P("limite", pagina * TamanhoPagina + 1),
-                    OracleHelper.P("deslocamento", (pagina - 1) * TamanhoPagina)
+                    OracleHelper.P("limite", (long)pagina * TamanhoPagina + 1),
+                    OracleHelper.P("deslocamento", ((long)pagina - 1) * TamanhoPagina)
                 };
             }
             return OracleHelper.ExecuteDataTable(sql, ps);
@@ -147,21 +147,20 @@ namespace NotaCarioca.Dados
             string sql =
                 "SELECT * FROM (\n" +
                 " SELECT a.*, ROWNUM RN FROM (\n" +
-                "  -- hint pedido pelo DBA (2018)\n" +
-                "  SELECT /*+ FULL(n) */ " + Colunas + "\n" +
+                "  SELECT " + Colunas + "\n" +
                 "    FROM NFSE n JOIN CONTRIBUINTES p ON p.ID = n.PRESTADOR_ID\n" +
                 "   WHERE n.TOMADOR_DOCUMENTO = :doc\n" +
-                "     AND TRUNC(n.DT_EMISSAO) >= :ini AND TRUNC(n.DT_EMISSAO) < :fim\n" +
+                "     AND n.DT_EMISSAO >= :ini AND n.DT_EMISSAO < :fim\n" +
                 "   ORDER BY n.DT_EMISSAO, n.ID\n" +
                 " ) a WHERE ROWNUM <= :limite\n" +
-                ") WHERE RN > :deslocamento";
+                ") WHERE RN > :deslocamento ORDER BY RN";
 
             return OracleHelper.ExecuteDataTable(sql,
-                OracleHelper.P("doc", OracleDbType.Int64, ValidadorDocumento.ParaNumero(tomadorDoc)),
+                OracleHelper.P("doc", OracleDbType.Varchar2, ValidadorDocumento.NormalizarCpfOuCnpj(tomadorDoc)),
                 OracleHelper.P("ini", OracleDbType.Date, ini.Date),
                 OracleHelper.P("fim", OracleDbType.Date, fim.Date),
-                OracleHelper.P("limite", pagina * TamanhoPagina + 1),
-                OracleHelper.P("deslocamento", (pagina - 1) * TamanhoPagina));
+                OracleHelper.P("limite", (long)pagina * TamanhoPagina + 1),
+                OracleHelper.P("deslocamento", ((long)pagina - 1) * TamanhoPagina));
         }
     }
 }
