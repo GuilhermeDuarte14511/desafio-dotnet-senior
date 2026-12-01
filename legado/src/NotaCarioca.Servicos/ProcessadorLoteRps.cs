@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data;
 using System.Text;
@@ -15,7 +16,8 @@ namespace NotaCarioca.Servicos
     {
         private const int MaxLotesSimultaneos = 4;
 
-        private int _executando;
+        private readonly SemaphoreSlim _semaforo = new SemaphoreSlim(MaxLotesSimultaneos, MaxLotesSimultaneos);
+        private readonly ConcurrentDictionary<string, byte> _emAndamento = new ConcurrentDictionary<string, byte>();
 
         private readonly LoteRepositorio _lotes = new LoteRepositorio();
         private readonly RpsRepositorio _rps = new RpsRepositorio();
@@ -25,25 +27,49 @@ namespace NotaCarioca.Servicos
 
         public void ProcessarPendentes()
         {
-            if (Interlocked.Exchange(ref _executando, 1) != 0) return;
-            try
+            List<string> pendentes = _lotes.ObterPendentes();
+            List<Task> tarefas = new List<Task>();
+            foreach (string protocolo in pendentes)
             {
-                Parallel.ForEach(_lotes.ObterPendentes(), new ParallelOptions { MaxDegreeOfParallelism = MaxLotesSimultaneos }, protocolo =>
+                if (!_emAndamento.TryAdd(protocolo, 0))
+                    continue;
+
+                if (!_semaforo.Wait(0))
+                {
+                    _emAndamento.TryRemove(protocolo, out _);
+                    // Se todos os slots ja estao ocupados por outra varredura, nao empilha threads do timer.
+                    if (tarefas.Count == 0)
+                        break;
+
+                    _semaforo.Wait();
+                    if (!_emAndamento.TryAdd(protocolo, 0))
+                    {
+                        _semaforo.Release();
+                        continue;
+                    }
+                }
+
+                string prot = protocolo;
+                tarefas.Add(Task.Run(() =>
                 {
                     try
                     {
-                        _lotes.ProcessarComExclusividade(protocolo, () => ProcessarLote(protocolo));
+                        _lotes.ProcessarComExclusividade(prot, () => ProcessarLote(prot));
                     }
                     catch (Exception ex)
                     {
-                        Console.WriteLine("falha no lote {0}: {1}", protocolo, ex);
+                        Console.WriteLine("falha no lote {0}: {1}", prot, ex);
                     }
-                });
+                    finally
+                    {
+                        _emAndamento.TryRemove(prot, out _);
+                        _semaforo.Release();
+                    }
+                }));
             }
-            finally
-            {
-                Volatile.Write(ref _executando, 0);
-            }
+
+            if (tarefas.Count > 0)
+                Task.WaitAll(tarefas.ToArray());
         }
 
         private void ProcessarLote(string protocolo)
@@ -105,20 +131,6 @@ namespace NotaCarioca.Servicos
             {
                 using (OracleTransaction tx = conn.BeginTransaction())
                 {
-                    if (_rps.ExisteComPrestadorBloqueado(conn, tx, prestadorId, rps.Serie, rps.Numero))
-                    {
-                        // Um item do próprio lote pode já ter sido gravado antes de uma interrupção.
-                        long? numeroEmitido = _rps.ObterNumeroEmitido(conn, tx, prestadorId,
-                            rps.Serie, rps.Numero, protocolo, rps.Indice);
-                        tx.Rollback();
-                        if (!numeroEmitido.HasValue)
-                            return Erro(res, CodigosRetorno.E060);
-
-                        res.Sucesso = true;
-                        res.NfseNumero = numeroEmitido.Value;
-                        return res;
-                    }
-
                     long rpsId = _rps.Inserir(conn, tx, prestadorId, rps.Numero, rps.Serie, rps.Tipo, rps.DataEmissao,
                         protocolo, rps.TomadorDocumento, rps.TomadorRazaoSocial, rps.Indice);
 
@@ -139,11 +151,24 @@ namespace NotaCarioca.Servicos
             }
             catch (OracleException ex)
             {
-                if (ex.Number == 20060 || (ex.Number == 1 && ex.Message.Contains("UK_RPS_IDENTIDADE")))
+                if (ex.Number == 1 && ex.Message.Contains("UK_RPS_IDENTIDADE"))
+                {
+                    // Em retomada apos queda, o mesmo item do lote pode ja ter sido efetivado.
+                    long? numeroEmitido = _rps.ObterNumeroEmitido(conn, null, prestadorId,
+                        rps.Serie, rps.Numero, protocolo, rps.Indice);
+                    if (numeroEmitido.HasValue)
+                    {
+                        res.Sucesso = true;
+                        res.NfseNumero = numeroEmitido.Value;
+                        return res;
+                    }
                     return Erro(res, CodigosRetorno.E060);
-                res.Sucesso = false;
-                res.Codigo = CodigosRetorno.E999;
-                res.Mensagem = ex.Message;
+                }
+                if (ex.Number == 20060)
+                    return Erro(res, CodigosRetorno.E060);
+
+                Console.WriteLine("erro Oracle no lote {0}, RPS {1}/{2}: {3}", protocolo, rps.Serie, rps.Numero, ex.Message);
+                return Erro(res, CodigosRetorno.E999);
             }
             return res;
         }

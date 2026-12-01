@@ -1,6 +1,7 @@
 #!/bin/bash
 # Executado pelo entrypoint da imagem gvenzl/oracle-free (initdb.d) na primeira subida.
 set -e
+export LC_ALL=C
 export NLS_LANG=.AL32UTF8
 CONN="NFSE_OWNER/${APP_USER_PASSWORD}@//localhost:1521/FREEPDB1"
 INICIO=$(date +%s)

@@ -12,15 +12,25 @@ namespace NotaCarioca.Servicos
         public long NumeroLote;
         public string Cnpj;
         public string InscricaoMunicipal;
-        public int QuantidadeInformada;
     }
 
     public static class LeitorLoteRps
     {
+        private static XmlReaderSettings ConfiguracaoLeitura()
+        {
+            return new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null
+            };
+        }
+
         public static XmlDocument Carregar(string xml)
         {
             XmlDocument doc = new XmlDocument();
-            doc.LoadXml(xml);
+            doc.XmlResolver = null;
+            using (XmlReader leitor = XmlReader.Create(new StringReader(xml), ConfiguracaoLeitura()))
+                doc.Load(leitor);
             return doc;
         }
 
@@ -42,7 +52,7 @@ namespace NotaCarioca.Servicos
         {
             quantidade = 0;
             LoteLido cabecalho = null;
-            using (XmlReader leitor = XmlReader.Create(new StringReader(xml)))
+            using (XmlReader leitor = XmlReader.Create(new StringReader(xml), ConfiguracaoLeitura()))
             {
                 if (leitor.MoveToContent() != XmlNodeType.Element || leitor.Name != "EnviarLoteRpsEnvio")
                     throw new XmlException("Elemento raiz inesperado.");
@@ -67,7 +77,6 @@ namespace NotaCarioca.Servicos
             int quantidade = 0;
             bool leuNumero = false;
             bool leuPrestador = false;
-            bool leuQuantidade = false;
             using (XmlReader lote = leitor.ReadSubtree())
             {
                 while (lote.Read())
@@ -84,7 +93,11 @@ namespace NotaCarioca.Servicos
                         switch (lote.Name)
                         {
                             case "NumeroLote" when !leuNumero:
-                                long.TryParse(LerNo(lote).InnerText.Trim(), out cabecalho.NumeroLote);
+                                using (XmlReader numero = lote.ReadSubtree())
+                                {
+                                    numero.Read();
+                                    long.TryParse(numero.ReadElementContentAsString().Trim(), out cabecalho.NumeroLote);
+                                }
                                 leuNumero = true;
                                 break;
                             case "Prestador" when !leuPrestador:
@@ -92,10 +105,6 @@ namespace NotaCarioca.Servicos
                                 cabecalho.Cnpj = Texto(prestador, "Cnpj");
                                 cabecalho.InscricaoMunicipal = Texto(prestador, "InscricaoMunicipal");
                                 leuPrestador = true;
-                                break;
-                            case "QuantidadeRps" when !leuQuantidade:
-                                int.TryParse(LerNo(lote).InnerText.Trim(), out cabecalho.QuantidadeInformada);
-                                leuQuantidade = true;
                                 break;
                         }
                     }
@@ -128,7 +137,7 @@ namespace NotaCarioca.Servicos
 
         public static IEnumerable<RpsLote> LerItens(TextReader xml)
         {
-            using (XmlReader leitor = XmlReader.Create(xml))
+            using (XmlReader leitor = XmlReader.Create(xml, ConfiguracaoLeitura()))
             {
                 string[] caminho = new string[5];
                 int indice = 0;

@@ -1,4 +1,5 @@
 using System;
+using System.Data;
 using System.Globalization;
 using NotaCarioca.Dominio;
 using Oracle.ManagedDataAccess.Client;
@@ -7,21 +8,6 @@ namespace NotaCarioca.Dados
 {
     public class RpsRepositorio
     {
-        public bool ExisteComPrestadorBloqueado(OracleConnection conn, OracleTransaction tx, long prestadorId, string serie, long numero)
-        {
-            OracleHelper.ExecuteScalar(conn, tx, "SELECT ID FROM CONTRIBUINTES WHERE ID = :prest FOR UPDATE",
-                OracleHelper.P("prest", prestadorId));
-            bool semSerie = string.IsNullOrEmpty(serie);
-            string sql = "SELECT COUNT(*) FROM RPS WHERE PRESTADOR_ID = :prest AND NUMERO = :num " +
-                         (semSerie ? "AND SERIE IS NULL" : "AND SERIE = :serie");
-            OracleParameter prestador = OracleHelper.P("prest", prestadorId);
-            OracleParameter numeroRps = OracleHelper.P("num", numero);
-            object encontrado = semSerie
-                ? OracleHelper.ExecuteScalar(conn, tx, sql, prestador, numeroRps)
-                : OracleHelper.ExecuteScalar(conn, tx, sql, prestador, numeroRps, OracleHelper.P("serie", serie));
-            return Convert.ToInt32(encontrado) > 0;
-        }
-
         public long? ObterNumeroEmitido(OracleConnection conn, OracleTransaction tx, long prestadorId,
                                        string serie, long numero, string protocolo, int indice)
         {
@@ -38,8 +24,6 @@ namespace NotaCarioca.Dados
         public long Inserir(OracleConnection conn, OracleTransaction tx, long prestadorId, long numero, string serie, int tipo,
                             DateTime dtEmissao, string protocolo, string tomadorDoc, string tomadorRazao, int? ordemLote = null)
         {
-            long id = Convert.ToInt64(OracleHelper.ExecuteScalar(conn, tx, "SELECT SEQ_RPS.NEXTVAL FROM DUAL"));
-
             string documento = ValidadorDocumento.NormalizarCpfOuCnpj(tomadorDoc);
             string cnpjTexto = documento.Length == 14 ? documento : null;
             object cnpj = DBNull.Value;
@@ -55,9 +39,11 @@ namespace NotaCarioca.Dados
 
             string sql = "INSERT INTO RPS (ID, PRESTADOR_ID, NUMERO, SERIE, TIPO, DT_EMISSAO, PROTOCOLO, " +
                          "TOMADOR_CNPJ, TOMADOR_CNPJ_TEXTO, TOMADOR_CPF, TOMADOR_RAZAO, ORDEM_LOTE) " +
-                         "VALUES (:id, :prest, :num, :serie, :tipo, :dt, :prot, :cnpj, :cnpjTexto, :cpf, :razao, :ordem)";
+                         "VALUES (SEQ_RPS.NEXTVAL, :prest, :num, :serie, :tipo, :dt, :prot, :cnpj, :cnpjTexto, :cpf, :razao, :ordem) " +
+                         "RETURNING ID INTO :id";
+            OracleParameter oId = new OracleParameter("id", OracleDbType.Int64);
+            oId.Direction = ParameterDirection.Output;
             OracleHelper.ExecuteNonQuery(conn, tx, sql,
-                OracleHelper.P("id", id),
                 OracleHelper.P("prest", prestadorId),
                 OracleHelper.P("num", numero),
                 OracleHelper.P("serie", serie),
@@ -67,8 +53,10 @@ namespace NotaCarioca.Dados
                 OracleHelper.P("cnpj", OracleDbType.Int64, cnpj),
                 OracleHelper.P("cnpjTexto", OracleDbType.Varchar2, cnpjTexto),
                 OracleHelper.P("cpf", OracleDbType.Int64, cpf),
-                OracleHelper.P("razao", tomadorRazao), OracleHelper.P("ordem", OracleDbType.Int32, ordemLote));
-            return id;
+                OracleHelper.P("razao", tomadorRazao),
+                OracleHelper.P("ordem", OracleDbType.Int32, ordemLote),
+                oId);
+            return Convert.ToInt64(oId.Value.ToString());
         }
     }
 }

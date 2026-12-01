@@ -79,6 +79,10 @@ namespace NotaCarioca.Dados
                     "UPDATE LOTES_RPS SET SITUACAO = 2 WHERE PROTOCOLO = :prot AND SITUACAO IN (1, 2)",
                     OracleHelper.P("prot", protocolo)) != 1) return;
                 processar();
+                OracleHelper.ExecuteNonQuery(conn, tx,
+                    "DELETE FROM LOTES_RPS_EXECUCAO WHERE PROTOCOLO = :prot " +
+                    "AND EXISTS (SELECT 1 FROM LOTES_RPS l WHERE l.PROTOCOLO = :prot AND l.SITUACAO IN (3, 4))",
+                    OracleHelper.P("prot", protocolo));
                 tx.Commit();
             }
         }
@@ -105,10 +109,16 @@ namespace NotaCarioca.Dados
         private sealed class LeitorClob : TextReader
         {
             private readonly OracleClob _clob;
+            private readonly char[] _unico = new char[1];
 
             public LeitorClob(OracleClob clob)
             {
                 _clob = clob;
+            }
+
+            public override int Read()
+            {
+                return _clob.Read(_unico, 0, 1) == 1 ? _unico[0] : -1;
             }
 
             public override int Read(char[] buffer, int index, int count)
@@ -131,16 +141,6 @@ namespace NotaCarioca.Dados
             return OracleHelper.ExecuteDataTable(
                 "SELECT l.PRESTADOR_ID, l.NUMERO_LOTE, c.INSCRICAO_MUNICIPAL, c.REGIME " +
                 "FROM LOTES_RPS l JOIN CONTRIBUINTES c ON c.ID = l.PRESTADOR_ID WHERE l.PROTOCOLO = :prot",
-                OracleHelper.P("prot", protocolo));
-        }
-
-        public void AtualizarSituacao(string protocolo, int situacao)
-        {
-            string sql = "UPDATE LOTES_RPS SET SITUACAO = :sit WHERE PROTOCOLO = :prot";
-            if (situacao >= 3)
-                sql = "UPDATE LOTES_RPS SET SITUACAO = :sit, DT_PROCESSAMENTO = SYSDATE WHERE PROTOCOLO = :prot";
-            OracleHelper.ExecuteNonQuery(sql,
-                OracleHelper.P("sit", situacao),
                 OracleHelper.P("prot", protocolo));
         }
     }

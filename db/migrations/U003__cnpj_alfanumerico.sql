@@ -1,10 +1,18 @@
 SET DEFINE OFF
-WHENEVER SQLERROR EXIT FAILURE
+WHENEVER SQLERROR EXIT SQL.SQLCODE
 ALTER SESSION SET DDL_LOCK_TIMEOUT = 5;
 
 DECLARE
     v_registros NUMBER;
 BEGIN
+    SELECT COUNT(*) INTO v_registros
+      FROM CONTRIBUINTES
+     WHERE REGEXP_LIKE(DOCUMENTO, '[A-Za-z]', 'c')
+       AND ROWNUM = 1;
+    IF v_registros > 0 THEN
+        RAISE_APPLICATION_ERROR(-20009, 'Preserve o esquema e a aplicacao compativel: ha prestadores alfanumericos em CONTRIBUINTES.');
+    END IF;
+
     SELECT COUNT(*) INTO v_registros
       FROM RPS
      WHERE TOMADOR_CNPJ_TEXTO IS NOT NULL
@@ -14,9 +22,12 @@ BEGIN
         RAISE_APPLICATION_ERROR(-20007, 'Preserve a coluna: ha CNPJs sem representacao numerica em RPS.');
     END IF;
 
+    -- Predicado NOT NULL permite INDEX FAST FULL SCAN em IX_NFSE_TOMADOR_DT, evitando ler blocos da tabela NFSE.
+    -- Em producao com centenas de milhoes de linhas, execute a validacao antes em replica analitica.
     SELECT COUNT(*) INTO v_registros
       FROM NFSE
-     WHERE REGEXP_LIKE(TOMADOR_DOCUMENTO, '[A-Za-z]', 'c')
+     WHERE TOMADOR_DOCUMENTO IS NOT NULL
+       AND REGEXP_LIKE(TOMADOR_DOCUMENTO, '[A-Za-z]', 'c')
        AND ROWNUM = 1;
     IF v_registros > 0 THEN
         RAISE_APPLICATION_ERROR(-20008, 'Preserve o esquema e a aplicacao compativel: ha documentos alfanumericos em NFSE.');
