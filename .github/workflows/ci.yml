@@ -15,6 +15,7 @@ jobs:
     timeout-minutes: 25
     env:
       NFSE_CONNECTION_STRING: User Id=NFSE_OWNER;Password=nfse_dev_123;Data Source=127.0.0.1:1521/FREEPDB1
+      ORACLE_CONN: NFSE_OWNER/nfse_dev_123@//localhost:1521/FREEPDB1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -25,9 +26,145 @@ jobs:
         run: docker compose up -d --wait oracle
       - name: Testes unitários e de integração
         run: dotnet test legado/tests/NotaCarioca.Testes -c Release -f net8.0 --no-build --logger trx
-      - name: Registrar logs do Oracle se houver falha
+      - name: Validar auditoria e reconciliação de guias (CH-01)
+        run: |
+          set -euo pipefail
+          antes=$(docker compose exec -T oracle sqlplus -s -L "$ORACLE_CONN" @/opt/nfse/db/operacao/auditar_guias.sql)
+          echo "$antes"
+          echo "$antes" | grep -q "1028.86"
+          echo "$antes" | grep -q "1028.81"
+
+          docker compose exec -T oracle sqlplus -s -L "$ORACLE_CONN" @/opt/nfse/db/operacao/reconciliar_guias_abertas.sql 2026-07-01 2026-10-01
+          docker compose exec -T oracle sqlplus -s -L "$ORACLE_CONN" @/opt/nfse/db/operacao/reconciliar_guias_abertas.sql 2026-10-01 2026-11-01
+
+          depois=$(docker compose exec -T oracle sqlplus -s -L "$ORACLE_CONN" @/opt/nfse/db/operacao/auditar_guias.sql)
+          echo "$depois"
+          divergencias=$(docker compose exec -T oracle sqlplus -s -L "$ORACLE_CONN" <<'SQL' | tr -d '[:space:]'
+          SET PAGES 0 FEEDBACK OFF HEADING OFF
+          SELECT COUNT(*)
+            FROM GUIAS g
+            LEFT JOIN (
+              SELECT PRESTADOR_ID, COMPETENCIA, SUM(VALOR_ISS) AS VALOR
+                FROM NFSE
+               WHERE SITUACAO = 'N' AND ISS_RETIDO = 'N'
+               GROUP BY PRESTADOR_ID, COMPETENCIA
+            ) n ON n.PRESTADOR_ID = g.PRESTADOR_ID AND n.COMPETENCIA = g.COMPETENCIA
+           WHERE g.VALOR_ISS <> NVL(n.VALOR, 0);
+          EXIT
+          SQL
+          )
+          test "$divergencias" = "0"
+      - name: Validar rollback completo (U006..U001) e reaplicação (V001..V006)
+        run: |
+          set -euo pipefail
+          checar_validos() {
+            local invalidos
+            invalidos=$(docker compose exec -T oracle sqlplus -s -L "$ORACLE_CONN" <<'SQL' | tr -d '[:space:]'
+            SET PAGES 0 FEEDBACK OFF HEADING OFF
+            SELECT COUNT(*) FROM USER_OBJECTS WHERE STATUS <> 'VALID';
+            EXIT
+            SQL
+            )
+            test "$invalidos" = "0"
+          }
+
+          for u in \
+            U006__remove_indice_rps_redundante.sql \
+            U005__sincroniza_cancelamento_pagamento.sql \
+            U004__retomada_lote.sql \
+            U003__cnpj_alfanumerico.sql \
+            U002__emissao_rps_concorrente.sql \
+            U001a__guia_cancelamento_transacional.sql \
+            U001__guia_soma_iss_emitido.sql; do
+            echo "[rollback] $u"
+            docker compose exec -T oracle sqlplus -s -L "$ORACLE_CONN" "@/opt/nfse/db/migrations/$u"
+          done
+          checar_validos
+
+          for v in \
+            V001__guia_soma_iss_emitido.sql \
+            V001a__guia_cancelamento_transacional.sql \
+            V002__emissao_rps_concorrente.sql \
+            V003__cnpj_alfanumerico.sql \
+            V004__retomada_lote.sql \
+            V005__sincroniza_cancelamento_pagamento.sql \
+            V006__remove_indice_rps_redundante.sql; do
+            echo "[reaplicar] $v"
+            docker compose exec -T oracle sqlplus -s -L "$ORACLE_CONN" "@/opt/nfse/db/migrations/$v"
+          done
+          checar_validos
+      - name: Validar endpoints HTTP/SOAP reais (health, WSDL e exemplos)
+        run: |
+          set -euo pipefail
+          docker compose up -d --build webservices
+          for i in $(seq 1 30); do
+            if [ "$(curl -fsS http://127.0.0.1:8080/health 2>/dev/null || true)" = "OK" ]; then
+              break
+            fi
+            sleep 1
+          done
+          test "$(curl -fsS http://127.0.0.1:8080/health)" = "OK"
+          wsdl=$(curl -fsS "http://127.0.0.1:8080/NfseWS.asmx?wsdl")
+          [[ "$wsdl" == *"ConsultarNfseServicoTomado"* ]]
+          [[ "$wsdl" == *"RecepcionarLoteRps"* ]]
+
+          enviar_soap() {
+            local arq="$1"
+            local op
+            op=$(grep -o '<[A-Za-z]*Request' "$arq" | head -1 | sed 's/<//; s/Request$//')
+            curl -fsS -X POST "http://127.0.0.1:8080/NfseWS.asmx" \
+              -H 'Content-Type: text/xml; charset=utf-8' \
+              -H "SOAPAction: \"http://notacarioca.rio.gov.br/${op}\"" \
+              --data-binary @"$arq"
+          }
+
+          checar_contem() {
+            local resp
+            resp=$(enviar_soap "$1")
+            [[ "$resp" == *"$2"* ]] || { echo "Esperava '$2' em $1, recebeu: $resp"; exit 1; }
+          }
+
+          checar_nao_contem() {
+            local resp
+            resp=$(enviar_soap "$1")
+            [[ "$resp" != *"$2"* ]] || { echo "Nao esperava '$2' em $1"; exit 1; }
+          }
+
+          checar_contem tools/exemplos/02-consultar-situacao-lote-rps.xml "&lt;Situacao&gt;4&lt;/Situacao&gt;"
+          checar_contem tools/exemplos/03c-consultar-lote-rps-em-processamento.xml "&lt;Codigo&gt;E071&lt;/Codigo&gt;"
+          checar_nao_contem tools/exemplos/04b-consultar-nfse-periodo-curto.xml "&lt;Numero&gt;21&lt;/Numero&gt;"
+          checar_contem tools/exemplos/04c-consultar-nfse-periodo-curto-mais-um-dia.xml "&lt;Numero&gt;21&lt;/Numero&gt;"
+          checar_contem tools/exemplos/04d-consultar-nfse-sem-resultado.xml "&lt;Codigo&gt;E040&lt;/Codigo&gt;"
+          checar_contem tools/exemplos/05-consultar-nfse-servico-tomado.xml "&lt;Cnpj&gt;1234567000195&lt;/Cnpj&gt;"
+
+          resp_lote=$(enviar_soap tools/exemplos/01-recepcionar-lote-rps.xml)
+          prot=$(echo "$resp_lote" | grep -o 'NC[0-9]\{14\}' | head -1)
+          test -n "$prot"
+          sit=""
+          for i in $(seq 1 20); do
+            consulta=$(sed -e "s/NC20261000000001/${prot}/" -e "s/10000001/10000025/" tools/exemplos/02-consultar-situacao-lote-rps.xml)
+            sit=$(curl -fsS -X POST "http://127.0.0.1:8080/NfseWS.asmx" \
+              -H 'Content-Type: text/xml; charset=utf-8' \
+              -H 'SOAPAction: "http://notacarioca.rio.gov.br/ConsultarSituacaoLoteRps"' \
+              --data-binary "$consulta")
+            if [[ "$sit" == *"&lt;Situacao&gt;3&lt;/Situacao&gt;"* || "$sit" == *"&lt;Situacao&gt;4&lt;/Situacao&gt;"* ]]; then
+              break
+            fi
+            sleep 1
+          done
+          [[ "$sit" == *"&lt;Situacao&gt;3&lt;/Situacao&gt;"* ]]
+
+          checar_contem tools/exemplos/06-cancelar-nfse.xml "&lt;Confirmacao&gt;"
+          checar_contem tools/exemplos/06b-cancelar-nfse-repetido.xml "&lt;Confirmacao&gt;"
+          checar_contem tools/exemplos/06c-cancelar-nfse-prazo-expirado.xml "&lt;Codigo&gt;E052&lt;/Codigo&gt;"
+          checar_contem tools/exemplos/06d-cancelar-nfse-substituida.xml "&lt;Codigo&gt;E051&lt;/Codigo&gt;"
+          checar_contem tools/exemplos/06e-cancelar-nfse-inexistente.xml "&lt;Codigo&gt;E050&lt;/Codigo&gt;"
+          checar_contem tools/exemplos/06f-cancelar-nfse-guia-paga.xml "&lt;Codigo&gt;E053&lt;/Codigo&gt;"
+      - name: Registrar logs em caso de falha
         if: failure()
-        run: docker compose logs --no-color oracle
+        run: |
+          docker compose logs --no-color oracle
+          docker compose logs --no-color webservices || true
       - name: Publicar resultado dos testes
         if: always()
         uses: actions/upload-artifact@v4
