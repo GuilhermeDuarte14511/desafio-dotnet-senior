@@ -59,12 +59,11 @@ jobs:
           set -euo pipefail
           checar_validos() {
             local invalidos
-            invalidos=$(docker compose exec -T oracle sqlplus -s -L "$ORACLE_CONN" <<'SQL' | tr -d '[:space:]'
-            SET PAGES 0 FEEDBACK OFF HEADING OFF
-            SELECT COUNT(*) FROM USER_OBJECTS WHERE STATUS <> 'VALID';
-            EXIT
-            SQL
-            )
+            invalidos=$(printf '%s\n' \
+              'SET PAGES 0 FEEDBACK OFF HEADING OFF' \
+              "SELECT COUNT(*) FROM USER_OBJECTS WHERE STATUS <> 'VALID';" \
+              'EXIT' \
+              | docker compose exec -T oracle sqlplus -s -L "$ORACLE_CONN" | tr -d '[:space:]')
             test "$invalidos" = "0"
           }
 
