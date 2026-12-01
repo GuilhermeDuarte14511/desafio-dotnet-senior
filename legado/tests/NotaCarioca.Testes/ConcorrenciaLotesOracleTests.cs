@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -43,12 +44,17 @@ namespace NotaCarioca.Testes
                 });
 
                 bool iniciouEmissao = iniciou.Wait(TimeSpan.FromSeconds(15));
-                // Dá tempo para a segunda sessão chegar ao lock enquanto a primeira permanece aberta.
-                if (iniciouEmissao) await Task.WhenAny(concorrente, Task.Delay(750));
+                bool concluiuAntesDoCommit = false;
+                if (iniciouEmissao)
+                {
+                    // A segunda sessao ja inseriu o RPS e deve ficar aguardando o lock do prestador.
+                    concluiuAntesDoCommit = await Task.WhenAny(concorrente, Task.Delay(300)) == concorrente;
+                }
                 primeira.Commit();
 
                 long numeroConcorrente = await concorrente;
                 Assert.IsTrue(iniciouEmissao, "A segunda sessão deveria ter iniciado a emissão.");
+                Assert.IsFalse(concluiuAntesDoCommit, "A segunda sessão deveria aguardar o commit da primeira antes de numerar.");
                 Assert.AreEqual(1L, primeiroNumero);
                 Assert.AreEqual(2L, numeroConcorrente);
             }
