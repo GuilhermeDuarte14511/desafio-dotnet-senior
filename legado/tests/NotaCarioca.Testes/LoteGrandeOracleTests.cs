@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -116,6 +117,27 @@ namespace NotaCarioca.Testes
             }
         }
 
+#endif
+
+        [DataTestMethod]
+        [DataRow(20)]
+        [DataRow(100)]
+        public void RecepcaoGravaClobMaiorQueQuatroMilCaracteres(int quantidade)
+        {
+            using (var dados = new CenarioLoteOracle())
+            {
+                string itens = Itens(quantidade).Replace("Teste de lote", "Prestação de serviço");
+                string xml = XmlRecepcao(dados.Inscricao, itens, quantidade.ToString(CultureInfo.InvariantCulture));
+                Assert.IsTrue(xml.Length > 4000);
+
+                string resposta = new RecepcaoLoteServico().Recepcionar(xml);
+                string protocolo = System.Xml.Linq.XElement.Parse(resposta).Element("Protocolo").Value;
+                string gravado = new NotaCarioca.Dados.LoteRepositorio()
+                    .LerXml(protocolo, leitor => new[] { leitor.ReadToEnd() }).Single();
+                Assert.AreEqual(xml, gravado);
+            }
+        }
+
         [TestMethod]
         public void RecepcaoRejeitaXmlInvalidoDepoisDoUltimoRps()
         {
@@ -133,8 +155,6 @@ namespace NotaCarioca.Testes
                    inscricao + "</InscricaoMunicipal></Prestador><QuantidadeRps>" + quantidadeInformada +
                    "</QuantidadeRps><ListaRps>" + itens + "</ListaRps></LoteRps></EnviarLoteRpsEnvio>";
         }
-
-#endif
 
         private static string Itens(int quantidade, int primeiro = 1)
         {

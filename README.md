@@ -43,6 +43,8 @@ A conexão padrão usa o usuário de desenvolvimento do Compose em `localhost:15
 
 A inicialização de **volume novo** aplica os scripts `V*.sql` em ordem após a carga sintética. Em volume existente, aplique uma vez V001, V001a, V002, V003, V004 e V005 por SQL*Plus, nessa ordem, como dono do schema, antes de iniciar o host novo. Drene os workers antigos e avalie protocolos já incompletos. Valide a unicidade de RPS antes de V002 e monitore locks da indexação online. Os scripts de rollback estão em `db/migrations/`. Coordene o rollback com a versão da aplicação e preservação dos dados emitidos. A reconciliação das guias históricas é uma operação separada, descrita no CH-01.
 
+Se o cliente perder a conexão ou atingir o timeout durante uma migração, confira a sessão no Oracle e os objetos alterados antes de executar o script novamente. No ensaio da V003, o DDL pôde concluir após a liberação do lock. [Ensaio de migração](docs/medicoes/ensaios-complementares.md#migrações-sob-tráfego-sql)
+
 ## Ordem de trabalho
 
 1. CH-01 e CH-05, porque alteram o que o contribuinte paga e compartilham o recálculo da guia.
@@ -51,11 +53,13 @@ A inicialização de **volume novo** aplica os scripts `V*.sql` em ordem após a
 
 A investigação e alguns testes foram feitos em paralelo. Cada chamado tem reprodução, resultado, risco e tratamento de dados em [docs/chamados](docs/chamados). A evolução do cadastro está em [CNPJ alfanumérico](docs/CNPJ-ALFANUMERICO.md) e a decisão sobre o patch está na [revisão do PR-118](revisao/REVIEW-PR-118.md). O [guia de plantão](docs/PLANTAO.md) reúne as primeiras verificações por sintoma.
 
-## Limites da validação
+## Validação
 
-Compilei os dois alvos e executei as suítes contra Oracle Free e Oracle 19c Enterprise Edition em Docker, com a carga de volume e as migrações. O [relatório de medição](docs/medicoes/ch-03.md) compara lotes de 50 mil RPS válidos no host SOAP da réplica. A retomada automática cobre lotes iniciados pela versão nova.
+Em cada banco de teste, Oracle Free e Oracle 19c Enterprise Edition, passaram 55 testes em `net8.0` e 51 em `net48`, com um teste legado ignorado em cada alvo. Os testes incluem leitura e gravação do CLOB e cancelamento com commit ou rollback de um pagamento concorrente.
 
-Para uma implantação, eu repetiria as medições sob IIS com lotes simultâneos, ensaiaria a janela de migração com tráfego e integraria aos testes o serviço de pagamento.
+No IIS Express, o redirecionamento de versão de `System.Runtime.CompilerServices.Unsafe` resolveu o `ORA-01013` na manipulação do CLOB. Com a configuração aplicada, dois lotes de 10 mil foram processados em paralelo. O envio de dois lotes de 50 mil também completou as 100 mil emissões, com o processamento em sequência naquela rodada. O [relatório complementar](docs/medicoes/ensaios-complementares.md) traz o trecho de `Web.config`, os tempos e os detalhes do ensaio. A [medição original](docs/medicoes/ch-03.md) registra a comparação antes e depois da correção do processamento.
+
+Para uma implantação, ainda validaria o IIS e a janela de migração com carga representativa, além da integração com o serviço municipal de pagamentos. A retomada automática cobre lotes iniciados pela versão nova.
 
 ## Enunciado original
 

@@ -129,8 +129,10 @@ namespace NotaCarioca.Testes
             }
         }
 
-        [TestMethod]
-        public async Task Ch05_PagamentoConfirmadoAntesDoCancelamentoPreservaNotaAtiva()
+        [DataTestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task Ch05_CancelamentoEsperaCommitOuRollbackDoPagamento(bool confirmarPagamento)
         {
             using (var dados = new PrestadorDeTeste())
             {
@@ -154,7 +156,10 @@ namespace NotaCarioca.Testes
                         Assert.IsTrue(EsperarBloqueioDaNota(dados.Id, cancelamento),
                             "O cancelamento deve alcançar a nota enquanto o pagamento mantém a guia bloqueada.");
 
-                        transacao.Commit();
+                        if (confirmarPagamento)
+                            transacao.Commit();
+                        else
+                            transacao.Rollback();
                     }
                 }
                 finally
@@ -167,11 +172,11 @@ namespace NotaCarioca.Testes
 
                 string erro = await cancelamento;
                 string situacao = dados.SituacaoDaNota(1);
-                Assert.AreEqual("E053", erro, "A guia foi paga antes de concluir o cancelamento. Situação da nota: " + situacao);
-                Assert.AreEqual("N", situacao);
+                Assert.AreEqual(confirmarPagamento ? "E053" : null, erro);
+                Assert.AreEqual(confirmarPagamento ? "N" : "C", situacao);
                 DataRow guia = guias.ObterGuia(dados.Id, comp).Rows[0];
-                Assert.AreEqual("P", Convert.ToString(guia["SITUACAO"]));
-                Assert.AreEqual(0.53m, Convert.ToDecimal(guia["VALOR_ISS"]));
+                Assert.AreEqual(confirmarPagamento ? "P" : "A", Convert.ToString(guia["SITUACAO"]));
+                Assert.AreEqual(confirmarPagamento ? 0.53m : 0m, Convert.ToDecimal(guia["VALOR_ISS"]));
             }
         }
 
