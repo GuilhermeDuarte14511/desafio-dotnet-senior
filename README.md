@@ -10,6 +10,8 @@ curl http://localhost:8080/health
 dotnet build legado/NotaCarioca.sln -c Release
 ```
 
+O serviço SOAP fica em `http://localhost:8080/NfseWS.asmx`. Consulte a descrição em `NfseWS.asmx?wsdl` e use as requisições de [tools/exemplos](tools/exemplos) para testar as operações.
+
 Para rodar os testes contra a base local, pare o host durante a suíte. Os testes chamam o processador diretamente e usam os próprios registros de teste.
 
 ```sh
@@ -32,7 +34,11 @@ A inicialização de **volume novo** aplica os scripts `V*.sql` em ordem após a
 
 A investigação e alguns testes foram feitos em paralelo. Cada chamado tem reprodução, resultado, risco e tratamento de dados em [docs/chamados](docs/chamados). A evolução do cadastro está em [CNPJ alfanumérico](docs/CNPJ-ALFANUMERICO.md) e a decisão sobre o patch está na [revisão do PR-118](revisao/REVIEW-PR-118.md). O [guia de plantão](docs/PLANTAO.md) reúne as primeiras verificações por sintoma.
 
-Compilei os dois alvos e executei as suítes também numa instância Oracle Database 19c Enterprise Edition em Docker, com a carga de volume e as migrações. O [relatório de medição](docs/medicoes/ch-03.md) compara lotes de 50 mil RPS válidos. Em um ambiente representativo de produção, eu repetiria as medições sob IIS, ensaiaria a janela de migração com tráfego e integraria aos testes o serviço de pagamento. A entrada SOAP é textual por contrato e a retomada automática cobre lotes iniciados pela versão nova.
+## Limites da validação
+
+Compilei os dois alvos e executei as suítes contra Oracle Free e Oracle 19c Enterprise Edition em Docker, com a carga de volume e as migrações. O [relatório de medição](docs/medicoes/ch-03.md) compara lotes de 50 mil RPS válidos no host SOAP da réplica. A retomada automática cobre lotes iniciados pela versão nova.
+
+Para uma implantação, eu repetiria as medições sob IIS com lotes simultâneos, ensaiaria a janela de migração com tráfego e integraria aos testes o serviço de pagamento.
 
 ## Enunciado original
 
