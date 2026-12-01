@@ -41,25 +41,43 @@ A conexão padrão usa o usuário de desenvolvimento do Compose em `localhost:15
 
 ## Migrações e operação
 
-A inicialização de **volume novo** aplica os scripts `V*.sql` em ordem após a carga sintética. Em volume existente, aplique uma vez V001, V001a, V002, V003, V004 e V005 por SQL*Plus, nessa ordem, como dono do schema, antes de iniciar o host novo. Drene os workers antigos e avalie protocolos já incompletos. Valide a unicidade de RPS antes de V002 e monitore locks da indexação online. Os scripts de rollback estão em `db/migrations/`. Coordene o rollback com a versão da aplicação e preservação dos dados emitidos. A reconciliação das guias históricas é uma operação separada, descrita no CH-01.
+A inicialização de **volume novo** aplica os scripts `V*.sql` em ordem (`LC_ALL=C`) após a carga sintética. Em volume existente, aplique uma vez `V001`, `V001a`, `V002`, `V003`, `V004`, `V005` e `V006` por SQL\*Plus, nessa ordem, como dono do schema, antes de iniciar o host novo. Drene os workers antigos e avalie protocolos legados já incompletos. Valide a unicidade de RPS antes de `V002` e monitore locks da indexação online (`DDL_LOCK_TIMEOUT = 5`). Os scripts de rollback (`U*.sql`) estão em [db/migrations](db/migrations). Coordene o rollback com a versão da aplicação e a preservação dos dados fiscais emitidos. A reconciliação das guias históricas abertas é uma operação separada, descrita no [CH-01](docs/chamados/CH-01.md).
 
-Se o cliente perder a conexão ou atingir o timeout durante uma migração, confira a sessão no Oracle e os objetos alterados antes de executar o script novamente. No ensaio da V003, o DDL pôde concluir após a liberação do lock. [Ensaio de migração](docs/medicoes/ensaios-complementares.md#migrações-sob-tráfego-sql)
+Se o cliente perder a conexão ou atingir timeout durante uma migração, confira a sessão no Oracle e os objetos alterados antes de executar o script novamente. No ensaio da `V003`, o DDL concluiu após a liberação do lock. [Ensaio de migração](docs/medicoes/ensaios-complementares.md#migrações-sob-tráfego-sql)
 
 ## Ordem de trabalho
 
-1. CH-01 e CH-05, porque alteram o que o contribuinte paga e compartilham o recálculo da guia.
-2. CH-02 e CH-03, para proteger numeração e unicidade antes de retomar lotes interrompidos.
-3. CH-04 e CNPJ, que compartilham o tratamento textual de documentos, além da revisão do PR-118.
+1. **CH-01 e CH-05 primeiro**, por impactarem diretamente o valor cobrado do contribuinte e compartilharem o recálculo da guia (`PKG_GUIA`).
+2. **CH-02 e CH-03 em seguida**, para garantir numeração sem lacunas, unicidade de RPS e isolamento por protocolo antes de retomar lotes grandes interrompidos e eliminar o bloqueio de fila entre lotes.
+3. **CH-04 e CNPJ alfanumérico**, que compartilham o tratamento textual de documentos nas consultas e na persistência, acompanhados da revisão do PR-118 e da suíte de contratos SOAP legados.
 
-A investigação e alguns testes foram feitos em paralelo. Cada chamado tem reprodução, resultado, risco e tratamento de dados em [docs/chamados](docs/chamados). A evolução do cadastro está em [CNPJ alfanumérico](docs/CNPJ-ALFANUMERICO.md) e a decisão sobre o patch está na [revisão do PR-118](revisao/REVIEW-PR-118.md). O [guia de plantão](docs/PLANTAO.md) reúne as primeiras verificações por sintoma.
+Cada chamado tem diagnóstico, evidência (incluindo planos `DBMS_XPLAN` reais), correção, testes, impacto em dados e risco em [docs/chamados](docs/chamados). A evolução do documento está em [CNPJ alfanumérico](docs/CNPJ-ALFANUMERICO.md), a revisão do patch está em [revisao/REVIEW-PR-118.md](revisao/REVIEW-PR-118.md) e o runbook operacional está em [docs/PLANTAO.md](docs/PLANTAO.md).
 
 ## Validação
 
-Em cada banco de teste, Oracle Free e Oracle 19c Enterprise Edition, passaram 55 testes em `net8.0` e 51 em `net48`, com um teste legado ignorado em cada alvo. Os testes incluem leitura e gravação do CLOB e cancelamento com commit ou rollback de um pagamento concorrente.
+Em ambos os bancos — **Oracle Free 23** e **Oracle Database 19c Enterprise Edition (19.3.0.0.0)** — passaram **65 testes em `net8.0`** e **62 em `net48`**, com apenas 1 teste legado já ignorado originalmente (`CompetenciaTests.Parse_MesPorExtenso`) e 0 falhas. A suíte cobre os 5 chamados, CNPJ alfanumérico, retomada de lote (também em `net48`), ausência de head-of-line blocking, limpeza de `LOTES_RPS_EXECUCAO`, proteção contra DTD, corrida cancelamento × pagamento e contratos SOAP legados (`E001`–`E071`, MEI, ISS retido, deduções, paginação e XML de cancelamento/substituição).
 
-No IIS Express, o redirecionamento de versão de `System.Runtime.CompilerServices.Unsafe` resolveu o `ORA-01013` na manipulação do CLOB. Com a configuração aplicada, dois lotes de 10 mil foram processados em paralelo. O envio de dois lotes de 50 mil também completou as 100 mil emissões, com o processamento em sequência naquela rodada. O [relatório complementar](docs/medicoes/ensaios-complementares.md) traz o trecho de `Web.config`, os tempos e os detalhes do ensaio. A [medição original](docs/medicoes/ch-03.md) registra a comparação antes e depois da correção do processamento.
+No lote de **50 mil RPS válidos via SOAP** (envelope de 44,3 MB), a versão final reduziu o pico RSS em **55,5%** (`1.793,5 → 797,7 MiB`) e aumentou a vazão em **37%** frente ao original (`95,6 s / 523,1 RPS/s → 69,8 s / 716,4 RPS/s`), detalhado em [docs/medicoes/ch-03.md](docs/medicoes/ch-03.md). No IIS Express, o `bindingRedirect` de `System.Runtime.CompilerServices.Unsafe` resolveu o `ORA-01013` em CLOB e permitiu concluir dois lotes de 50 mil (100 mil notas emitidas) em [docs/medicoes/ensaios-complementares.md](docs/medicoes/ensaios-complementares.md).
 
-Para uma implantação, ainda validaria o IIS e a janela de migração com carga representativa, além da integração com o serviço municipal de pagamentos. A retomada automática cobre lotes iniciados pela versão nova.
+## Outros problemas encontrados fora da fila
+
+Durante a investigação, identifiquei e tratei (ou documentei com evidência) problemas fora dos 5 chamados originais:
+
+- **Corrida entre cancelamento e pagamento concorrente da guia (corrigido em `V005`):** reproduzida no Oracle 19c — sem lock ordenado `NFSE → CONTRIBUINTES → GUIAS`, um pagamento que confirmava durante o cancelamento deixava a nota em `C` junto de guia paga `P`.
+- **`ORA-01013` em CLOB no .NET Framework 4.8 sob IIS Express (documentado com correção de `Web.config`):** `FileLoadException` interna do ODP.NET por divergência de versão em `System.Runtime.CompilerServices.Unsafe` (`6.0.1.0` vs `6.0.3.0`).
+- **Exposição de detalhes internos Oracle (`ex.Message`) em erro `E999` e ausência de `DtdProcessing.Prohibit` no `XmlDocument.LoadXml` (corrigidos):** `ProcessadorLoteRps` agora loga a exceção internamente e devolve a mensagem catalogada de `E999`; `LeitorLoteRps` proíbe DTD explicitamente.
+- **Autenticação/autorização do prestador no SOAP (documentado, mantido por compatibilidade):** recepção, consultas e cancelamento confiam apenas na `InscricaoMunicipal` sem validar se `<Cnpj>` do XML corresponde a `CONTRIBUINTES.DOCUMENTO` (inclusive o `GeradorLote` envia `00000000000000`).
+- **Teste legado ignorado `CompetenciaTests.Parse_MesPorExtenso` (mantido):** falha desde 2021 porque `Competencia.Parse("jan/2020")` usa `CultureInfo.InvariantCulture` (não reconhece abreviações de mês em português).
+- **`DataEmissao` inválida no RPS (mantido por compatibilidade):** `LeitorLoteRps.LerItem` faz fallback silencioso para `DateTime.Now` em vez de rejeitar o item.
+- **Pacote transitivo `System.Security.Cryptography.Pkcs 8.0.1` no `net8.0`:** reportado por `dotnet list package --vulnerable --include-transitive` (via `Oracle.ManagedDataAccess.Core 23.26.301`), não alcançável no fluxo TCP sem wallet/CMS e ausente no target de produção `net48`.
+
+## O que ficou de fora e o que faria com mais tempo
+
+- **Paginação ou streaming de `ConsultarLoteRps` para lotes de 50 mil notas válidas:** hoje `ListarPorProtocolo` carrega todas as notas em memória (`DataTable` + `StringBuilder`) porque o contrato SOAP não prevê paginação nessa operação. Com mais tempo, mediria o pico de memória dessa consulta em 50k notas e avaliaria escrita em streaming do XML na camada HTTP/ASMX.
+- **Lease com heartbeat e dead-letter para lotes em `LOTES_RPS_EXECUCAO`:** hoje a exclusividade usa um lock de sessão Oracle mantido durante o lote e não há limite de tentativas para lotes com erro permanente (poison pill). Com mais tempo, trocaria o lock ocioso por um lease renovável (`LEASE_EXPIRA_EM`) + contador de tentativas com quarentena, eliminando o risco de queda de sessão ociosa por `IDLE_TIME`/firewall.
+- **Índice `(TOMADOR_DOCUMENTO, DT_EMISSAO, ID)` para grandes tomadores no CH-04:** o plano atual já reduz os buffers em 99,5%, mas ainda ordena todas as notas do mês do tomador (`SORT ORDER BY STOPKEY`). Em produção com tomadores de dezenas de milhares de notas/mês, avaliaria com o DBA incluir `ID` no índice composto (e coletar histogramas em `TOMADOR_DOCUMENTO`).
+- **Fase 2 do CNPJ alfanumérico (`RPS.TOMADOR_CNPJ`):** após migrar consumidores externos para `TOMADOR_CNPJ_TEXTO`, fazer backfill em lotes pequenos e planejar a descontinuação da coluna numérica.
+- **Integração com o serviço municipal real de pagamentos e teste de carga em IIS de homologação:** validar a ordem de locks com o escritor real de baixa bancária (para descartar deadlock com `V005`), executar múltiplas rodadas estatísticas em IIS real e adicionar testes de integração `net48` + verificação de rollback no CI.
 
 ## Enunciado original
 
