@@ -1,26 +1,43 @@
 # Desafio Técnico — Engenheiro(a) de Software Sênior (.NET / Oracle)
 
-## Executar a entrega
+## Rodar a réplica
 
-Requer Docker com containers Linux e SDK .NET 8. O Oracle da réplica carrega aproximadamente 2 milhões de notas na primeira subida.
+Use Docker com containers Linux, Docker Compose v2 e SDK .NET 8 para compilar e rodar os testes no host. O Compose usa as portas locais `8080` para o SOAP e `1521` para o Oracle. Execute os comandos na raiz do repositório. No Windows PowerShell, use `curl.exe` nos exemplos.
 
 ```sh
 docker compose up -d --build --wait
+docker compose ps
 curl http://localhost:8080/health
-dotnet build legado/NotaCarioca.sln -c Release
 ```
 
-O serviço SOAP fica em `http://localhost:8080/NfseWS.asmx`. Consulte a descrição em `NfseWS.asmx?wsdl` e use as requisições de [tools/exemplos](tools/exemplos) para testar as operações.
+A primeira subida leva alguns minutos. O Oracle cria o schema, carrega aproximadamente 2 milhões de notas sintéticas e aplica as migrações. O `/health` deve retornar `OK`. Enquanto a primeira carga estiver rodando, acompanhe `docker compose logs -f oracle`. Se o Oracle estiver saudável e o host SOAP ainda não responder, veja `docker compose logs --tail 100 webservices`. Se o Docker reclamar de porta ocupada, libere a porta ou ajuste o mapeamento em `docker-compose.yml`.
 
-Para rodar os testes contra a base local, pare o host durante a suíte. Os testes chamam o processador diretamente e usam os próprios registros de teste.
+### Fazer uma consulta SOAP
+
+O WSDL está em `http://localhost:8080/NfseWS.asmx?wsdl`. Este exemplo usa o documento e o período da carga de demonstração. A resposta SOAP traz o XML da operação no campo `outputXML`.
+
+```sh
+curl -fsS -H "Content-Type: text/xml; charset=utf-8" -H "SOAPAction: http://notacarioca.rio.gov.br/ConsultarNfseServicoTomado" --data-binary "@tools/exemplos/05-consultar-nfse-servico-tomado.xml" http://localhost:8080/NfseWS.asmx
+```
+
+As outras operações têm pedidos e respostas de referência em [tools/exemplos](tools/exemplos). Com `just` e Bash instalados, `just lote 1000` gera e envia um lote de teste. Use o protocolo retornado para acompanhar a situação e consultar o resultado.
+
+### Compilar e rodar os testes
+
+Deixe o Oracle rodando e pare o host SOAP enquanto roda os testes de integração. A suíte chama o processador de lotes diretamente e o host tem um worker que consulta a mesma fila.
 
 ```sh
 docker compose stop webservices
-dotnet test legado/tests/NotaCarioca.Testes -c Release -f net8.0
+dotnet build legado/NotaCarioca.sln -c Release
+dotnet test legado/tests/NotaCarioca.Testes -c Release -f net8.0 --no-build
 docker compose start webservices
 ```
 
-A conexão padrão aponta para o Oracle do Compose. Para outra instância de teste, configure `NFSE_CONNECTION_STRING`. Em Windows com .NET Framework 4.8, a mesma suíte pode ser chamada com `-f net48`. Os testes de medição de alocações usam APIs do .NET 8 e rodam nesse target. O GitHub Actions compila os dois targets, roda a suíte completa contra Oracle no Linux e roda os testes unitários no .NET Framework em Windows.
+A conexão padrão usa o usuário de desenvolvimento do Compose em `localhost:1521/FREEPDB1`. Para uma instância separada de teste, defina `NFSE_CONNECTION_STRING` na sessão que executa o `dotnet test`. Em Windows com .NET Framework 4.8, repita o comando usando `-f net48` antes de religar o host. Para rodar só os testes sem banco, acrescente `--filter 'TestCategory!=Oracle'`. Os testes de alocação rodam no .NET 8. O GitHub Actions roda a suíte completa contra Oracle no Linux e os testes unitários do .NET Framework em Windows.
+
+### Encerrar a réplica
+
+`docker compose down` encerra os containers e conserva o volume do Oracle para a próxima subida. Para recriar a base do zero, `docker compose down -v` apaga o volume com os dados locais. Na próxima subida, a carga e as migrações rodam novamente.
 
 ## Migrações e operação
 
